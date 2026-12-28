@@ -63,20 +63,56 @@ export function replayIntoBenchmark(flows: Flow[], closes: Close[], asOf: string
 }
 
 type TradeRow = {
-  trade_key: string; trade_date: string | null; side: string | null; asset: string | null; asset_name: string | null;
-  quantity: number | null; price: number | null; notional_usd: number | null; fee: number | null;
+  trade_key: string; trade_date: string | null; side: string | null; raw_type: string | null; asset: string | null; asset_name: string | null;
+  quantity: number | null; price: number | null; notional_usd: number | null; fee: number | null; fee_asset: string | null;
   account_id: string | null; account_name: string | null; source: string | null;
 };
 
-const dollars = (t: TradeRow) => {
-  if (t.notional_usd != null) return Math.abs(t.notional_usd);
-  if (t.price != null && t.quantity != null) return Math.abs(t.price * t.quantity);
-  return 0;
-};
+const USD = /^(USD|USDC|USDT|USDT0|USDH|USDE)$/i;
+
+/** Buy or sell, including Hyperliquid B/A and open/close directions. */
+export function tradeSide(t: { side?: string | null; raw_type?: string | null; quantity?: number | null }) {
+  const side = (t.side ?? "").trim();
+  const raw = (t.raw_type ?? "").trim();
+  if (/^(sell|s|sold|sld|a)\b/i.test(side) || /^(sell|close long|open short)\b/i.test(raw)) return "sell" as const;
+  if (/^(buy|b|bought|bot)\b/i.test(side) || /^(buy|open long|close short)\b/i.test(raw)) return "buy" as const;
+  if (!side && (t.quantity ?? 0) < 0) return "sell" as const;
+  if (!side && (t.quantity ?? 0) > 0) return "buy" as const;
+  return null;
+}
+
+function pricedInUsd(t: TradeRow) {
+  const name = t.asset_name ?? "";
+  const quoted = name.match(/priced in ([A-Z0-9]+)/i)?.[1];
+  if (quoted && !USD.test(quoted)) return false;
+  return true;
+}
+
+/**
+ * Dollar amount of a trade. Quantity times price wins when both are present,
+ * because a stored notional can be the share count or a non-USD quote.
+ * Dust under $1 and non-USD trades are left out.
+ */
+export function tradeDollars(t: TradeRow) {
+  if (!pricedInUsd(t)) return null;
+  const qty = Math.abs(t.quantity ?? 0);
+  const px = Math.abs(t.price ?? 0);
+  const computed = qty > 0 && px > 0 ? qty * px : null;
+  const noted = t.notional_usd == null ? null : Math.abs(t.notional_usd);
+  let amount = computed ?? noted;
+  if (computed != null && noted != null && noted > 0) {
+    const ratio = noted / computed;
+    if (ratio > 1.25 || ratio < 0.8) amount = computed;
+  }
+  if (amount == null || !(amount >= 1)) return null;
+  return amount;
+}
+
+const dollars = (t: TradeRow) => tradeDollars(t) ?? 0;
 
 async function allTrades(accountId?: string) {
   return sql<TradeRow>(
-    `select trade_key, trade_date, side, asset, asset_name, quantity, price, notional_usd, fee, account_id, account_name, source
+    `select trade_key, trade_date, side, raw_type, asset, asset_name, quantity, price, notional_usd, fee, fee_asset, account_id, account_name, source
      from trades
      where not coalesce(is_cash_sweep, false) and ($1::varchar is null or account_id = $1)
      order by trade_date nulls last, trade_key`,
@@ -84,22 +120,19 @@ async function allTrades(accountId?: string) {
   );
 }
 
-function isBuy(side: string | null) { return /^buy/i.test(side ?? ""); }
-function isSell(side: string | null) { return /^sell/i.test(side ?? ""); }
-
 export async function listLots(symbol?: string, opts: { account_id?: string; side?: string; search?: string } = {}) {
   const trades = await allTrades(opts.account_id);
   const needle = opts.search?.trim().toLowerCase();
   const items = trades.filter((t) => {
-    if (!isBuy(t.side) && !isSell(t.side)) return false;
+    if (!tradeSide(t)) return false;
     if (symbol && (t.asset ?? "").toUpperCase() !== symbol.toUpperCase()) return false;
-    if (opts.side && !(opts.side.toLowerCase() === "buy" ? isBuy(t.side) : isSell(t.side))) return false;
+    if (opts.side && tradeSide(t) !== opts.side.toLowerCase()) return false;
     if (!needle) return true;
     return [t.asset, t.asset_name, t.account_name, t.side].some((v) => (v ?? "").toLowerCase().includes(needle));
   }).map((t) => ({
     trade_key: t.trade_key,
     date: t.trade_date,
-    side: isSell(t.side) ? "sell" : "buy",
+    side: tradeSide(t) === "sell" ? "sell" : "buy",
     asset: t.asset,
     asset_name: t.asset_name,
     quantity: t.quantity == null ? null : Math.abs(t.quantity),
@@ -122,12 +155,12 @@ function realizedFor(trades: TradeRow[]) {
     if (!t.asset || qty === 0) continue;
     const key = `${t.account_id ?? ""}|${t.asset.toUpperCase()}`;
     const book = lots.get(key) ?? [];
-    if (isBuy(t.side)) {
+    if (tradeSide(t) === "buy") {
       book.push({ qty, cost: notional + Math.abs(t.fee ?? 0) });
       lots.set(key, book);
       continue;
     }
-    if (!isSell(t.side)) continue;
+    if (tradeSide(t) !== "sell") continue;
     let left = qty;
     let cost = 0;
     while (left > 1e-8 && book.length) {
@@ -167,9 +200,9 @@ export async function listSecurities(accountId?: string) {
     const value = round2(rows.reduce((s, h) => s + h.value, 0));
     const cost = rows.every((h) => h.cost_basis == null) ? null : round2(rows.reduce((s, h) => s + (h.cost_basis ?? 0), 0));
     const mine = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol);
-    const buys = mine.filter((t) => isBuy(t.side));
+    const buys = mine.filter((t) => tradeSide(t) === "buy");
     const boughtQty = buys.reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
-    const soldQty = mine.filter((t) => isSell(t.side)).reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
+    const soldQty = mine.filter((t) => tradeSide(t) === "sell").reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
     const realized = realizedFor(mine);
     const history = buys.length === 0 ? "partial" : Math.abs(boughtQty - soldQty - quantity) > 0.05 ? "partial" : "complete";
     const unrealized = cost == null ? null : round2(value - cost);
@@ -254,12 +287,17 @@ function openingBook(
     for (const symbol of symbols) {
       if (opening.has(symbol) || CASH.test(symbol)) continue;
       const qtyNow = holdings.filter((h) => h.asset.toUpperCase() === symbol).reduce((s, h) => s + (h.quantity ?? 0), 0);
-      const bought = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol && isBuy(t.side) && (t.trade_date ?? "") >= from && (t.trade_date ?? "") <= to).reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
-      const sold = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol && isSell(t.side) && (t.trade_date ?? "") >= from && (t.trade_date ?? "") <= to).reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
+      const bought = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol && tradeSide(t) === "buy" && (t.trade_date ?? "") >= from && (t.trade_date ?? "") <= to).reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
+      const sold = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol && tradeSide(t) === "sell" && (t.trade_date ?? "") >= from && (t.trade_date ?? "") <= to).reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
       const qty = qtyNow - bought + sold;
       const px = closeOn(prices.get(symbol)?.closes ?? [], priceFrom)?.close;
       if (!(qty > 0.0000001) || !px) continue;
-      opening.set(symbol, { value: round2(qty * px), date: priceFrom, labeled: true, reconstructed: true });
+      const value = round2(qty * px);
+      const held = holdings.filter((h) => (h.asset ?? "").toUpperCase() === symbol).reduce((s, h) => s + (h.quantity ?? 0), 0);
+      const snap = rows.filter((r) => (r.asset ?? "").toUpperCase() === symbol).at(-1);
+      if (snap && snap.value > 0 && held > 0 && Math.abs(snap.value - held * px) / snap.value > 0.6 && bought + sold < 0.0001) continue;
+      if (value < 1) continue;
+      opening.set(symbol, { value, date: priceFrom, labeled: true, reconstructed: true });
     }
     for (const account of byAccount.keys()) tradeAfter.set(account, "");
     for (const [account, list] of byAccount) {
@@ -302,10 +340,13 @@ function flowsFor(symbol: string, trades: TradeRow[], from: string, to: string, 
     if (date < from || date > to) continue;
     const after = tradeAfter.get(t.account_id ?? "");
     if (after && after >= from && date <= after && opening) continue;
-    const amount = dollars(t) + (isBuy(t.side) ? Math.abs(t.fee ?? 0) : 0);
-    if (!(amount > 0)) continue;
-    if (isBuy(t.side)) flows.push({ date, amount, action: "buy", invented: false, label: "Buy" });
-    if (isSell(t.side)) flows.push({ date, amount, action: "sell", invented: false, label: "Sell" });
+    const side = tradeSide(t);
+    const base = tradeDollars(t);
+    if (!side || base == null) continue;
+    const feeUsd = !t.fee_asset || USD.test(t.fee_asset) ? Math.abs(t.fee ?? 0) : 0;
+    const amount = base + (side === "buy" ? feeUsd : 0);
+    if (side === "buy") flows.push({ date, amount, action: "buy", invented: false, label: "Buy" });
+    else flows.push({ date, amount, action: "sell", invented: false, label: "Sell" });
   }
   return flows;
 }
@@ -332,20 +373,35 @@ function chainReturns(points: { date: string; value: number }[], flows: { date: 
 }
 
 async function portfolioPoints(from: string, to: string, accountId?: string) {
-  const rows = await sql<{ balance_date: string; balance: number }>(
-    `select h.balance_date, sum(h.balance) as balance
+  const rows = await sql<{ account_id: string; balance_date: string; balance: number }>(
+    `select h.account_id, h.balance_date, h.balance
      from balance_history h join accounts a on a.account_id = h.account_id
      left join account_profiles p on p.account_id = h.account_id
-     where h.balance_date between $1::date and $2::date
+     where h.balance_date <= $1::date
        and coalesce(a.active, true)
-       and ($3::varchar is null or h.account_id = $3)
-       and ($3::varchar is not null or coalesce(p.kind, '') in ('investment', 'crypto')
+       and ($2::varchar is null or h.account_id = $2)
+       and ($2::varchar is not null or coalesce(p.kind, '') in ('investment', 'crypto')
          or a.account_type ilike '%401%' or a.account_type ilike '%ira%' or a.account_type ilike '%broker%'
          or a.account_type ilike '%crypto%')
-     group by 1 order by 1`,
-    [from, to, accountId ?? null],
+     order by h.account_id, h.balance_date`,
+    [to, accountId ?? null],
   );
-  return rows.map((r) => ({ date: String(r.balance_date).slice(0, 10), value: Number(r.balance) }));
+  const byAccount = new Map<string, { date: string; balance: number }[]>();
+  for (const row of rows) {
+    const list = byAccount.get(row.account_id) ?? [];
+    list.push({ date: String(row.balance_date).slice(0, 10), balance: Number(row.balance) });
+    byAccount.set(row.account_id, list);
+  }
+  const dates = [...new Set(rows.map((r) => String(r.balance_date).slice(0, 10)).filter((d) => d >= from && d <= to))].sort();
+  return dates.flatMap((date) => {
+    let value = 0;
+    for (const list of byAccount.values()) {
+      const hit = [...list].reverse().find((r) => r.date <= date);
+      if (!hit) return [];
+      value += hit.balance;
+    }
+    return [{ date, value }];
+  });
 }
 
 async function externalFlows(from: string, to: string, accountId?: string) {
@@ -376,6 +432,69 @@ function priceReturn(closes: Close[], from: string, to: string) {
   const end = closeOn(closes, to);
   if (!start || !end || !(start.close > 0) || end.date < start.date) return null;
   return end.close / start.close - 1;
+}
+
+function monthReturns(points: { date: string; value: number }[], flows: { date: string; amount: number }[]) {
+  const byMonth = new Map<string, { first: number; last: number }>();
+  for (const p of points) {
+    const month = p.date.slice(0, 7);
+    const cur = byMonth.get(month);
+    if (!cur) byMonth.set(month, { first: p.value, last: p.value });
+    else cur.last = p.value;
+  }
+  const months = [...byMonth.keys()].sort();
+  return months.flatMap((month, i) => {
+    const start = i === 0 ? byMonth.get(month)!.first : byMonth.get(months[i - 1])!.last;
+    const end = byMonth.get(month)!.last;
+    const flow = flows.filter((f) => f.date.slice(0, 7) === month).reduce((s, f) => s + f.amount, 0);
+    if (!(start > 0)) return [];
+    return [{ month, return: (end - start - flow) / start }];
+  });
+}
+
+/** Holdings marked to daily closes, walking share counts back through recorded trades. */
+function reconstructSeries(
+  dates: string[],
+  holdings: { symbol: string; quantity: number }[],
+  trades: TradeRow[],
+  prices: Map<string, { closes: Close[] }>,
+  snaps: Snap[],
+) {
+  const symbols = [...new Set(holdings.map((h) => h.symbol))];
+  return dates.flatMap((date) => {
+    let value = 0;
+    let priced = 0;
+    for (const symbol of symbols) {
+      const now = holdings.filter((h) => h.symbol === symbol).reduce((s, h) => s + h.quantity, 0);
+      const later = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol && String(t.trade_date ?? "").slice(0, 10) > date);
+      const bought = later.filter((t) => tradeSide(t) === "buy").reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
+      const sold = later.filter((t) => tradeSide(t) === "sell").reduce((s, t) => s + Math.abs(t.quantity ?? 0), 0);
+      const qty = now - bought + sold;
+      if (!(qty > 0.0000001)) continue;
+      const close = closeOn(prices.get(symbol)?.closes ?? [], date)?.close;
+      if (close && close > 0) {
+        value += qty * close;
+        priced += 1;
+        continue;
+      }
+      const snap = snaps.filter((s) => s.asset.toUpperCase() === symbol && String(s.snapshot_date).slice(0, 10) <= date).at(-1);
+      if (snap && snap.value > 0 && now > 0) value += snap.value * (qty / now);
+    }
+    return value > 0 && priced > 0 ? [{ date, value: round2(value) }] : [];
+  });
+}
+
+function seriesCovers(points: { date: string; value: number }[], from: string, to: string) {
+  if (points.length < 20) return false;
+  if (points[0].date > addDaysSafe(from, 10)) return false;
+  const months = new Set(points.map((p) => p.date.slice(0, 7)));
+  const need = monthsBetween(from, to).length;
+  return months.size >= Math.max(1, need - 1);
+}
+
+function addDaysSafe(d: string, n: number) {
+  const t = Date.parse(`${d}T00:00:00Z`) + n * 86_400_000;
+  return new Date(t).toISOString().slice(0, 10);
 }
 
 function forwardFill(points: { date: string; value: number }[], dates: string[]) {
@@ -412,17 +531,33 @@ export async function getPerformance(period: Period = "2026", accountId?: string
   const prices = new Map(priced);
   const { opening, tradeAfter } = openingBook(snaps, from, book.items.map((s) => ({ asset: s.symbol, quantity: s.quantity })), trades, prices, priceFrom, to);
 
-  const twr = chainReturns(points, flows);
-  const method = flows.length > 0 && points.length > 1 ? "time_weighted" : "approximate";
-  const note = method === "time_weighted"
-    ? "Time-weighted return. Deposits and withdrawals are removed from each day's change."
-    : "Approximate. Balance change only, because deposits and withdrawals are not recorded for this range.";
+  const balanceCovers = seriesCovers(points, priceFrom, to);
+  const rebuilt = reconstructSeries(
+    bench.map((c) => c.date).filter((d) => d >= priceFrom && d <= to),
+    book.items.map((s) => ({ symbol: s.symbol, quantity: s.quantity })),
+    trades,
+    prices,
+    snaps,
+  );
+  const series = balanceCovers ? points : rebuilt;
+  const covered = seriesCovers(series, priceFrom, to);
+  const chained = covered ? chainReturns(series, flows) : { total: null, months: [] as { month: string; return: number }[] };
+  const monthly = covered ? monthReturns(series, flows) : [];
+  const twr = { total: chained.total, months: monthly.length ? monthly : chained.months };
+  const method = !covered ? "unavailable" : flows.length > 0 ? "time_weighted" : "approximate";
+  const note = !covered
+    ? "Portfolio return is unavailable. Balance history does not cover this period, and holdings could not be marked to daily prices for enough of it."
+    : balanceCovers && flows.length > 0
+      ? "Time-weighted return. Deposits and withdrawals are removed from each day's change."
+      : balanceCovers
+        ? "Approximate. Balance change only, because deposits and withdrawals are not recorded for this range."
+        : "Approximate time-weighted return from holdings marked to daily prices. Sparse balance history was not used.";
 
-  const startBalance = points[0]?.value ?? null;
+  const startBalance = series[0]?.value ?? points[0]?.value ?? null;
   const rows = symbols.map((symbol) => {
     const security = book.items.find((s) => s.symbol === symbol);
     const mine = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol);
-    const hasBuys = mine.some((t) => isBuy(t.side));
+    const hasBuys = mine.some((t) => tradeSide(t) === "buy");
     const open = opening.get(symbol);
     const flow = flowsFor(symbol, trades, from, to, tradeAfter, open, hasBuys);
     const buys = flow.filter((f) => f.action === "buy" && !f.invented).reduce((s, f) => s + f.amount, 0);
@@ -471,7 +606,7 @@ export async function getPerformance(period: Period = "2026", accountId?: string
   const ranked = [...rows].filter((r) => r.gain != null).sort((a, b) => b.gain - a.gain);
   const leaders = [...rows].filter((r) => r.excess_dollars != null).sort((a, b) => (b.excess_dollars ?? 0) - (a.excess_dollars ?? 0));
   const dates = bench.map((c) => c.date).filter((d) => d >= priceFrom && d <= to);
-  const actualLine = dates.length ? forwardFill(points, dates) : points;
+  const actualLine = dates.length ? forwardFill(balanceCovers ? points : series, dates) : series;
   const counterLine = dates.map((date) => {
     const value = rows.reduce((sum, row) => {
       if (row.start_value > 0 && date < row.holding_from) return sum + row.start_value;
@@ -504,7 +639,13 @@ export async function getPerformance(period: Period = "2026", accountId?: string
   });
 
   const portfolioActual = round2(rows.reduce((s, r) => s + r.actual_worth, 0));
-  const portfolioCf = bench.length ? round2(rows.reduce((s, r) => s + (r.counterfactual_worth ?? 0), 0)) : null;
+  const sane = (row: (typeof rows)[number]) => {
+    if (row.counterfactual_worth == null) return false;
+    const anchor = Math.max(row.actual_worth, row.start_value, row.buys, 1);
+    return row.counterfactual_worth <= anchor * 8;
+  };
+  const rejected = rows.filter((row) => row.counterfactual_worth != null && !sane(row)).map((row) => row.symbol);
+  const portfolioCf = bench.length ? round2(rows.filter(sane).reduce((s, r) => s + (r.counterfactual_worth ?? 0), 0)) : null;
 
   return {
     period,
@@ -516,7 +657,7 @@ export async function getPerformance(period: Period = "2026", accountId?: string
     portfolio: {
       return: twr.total,
       months: twr.months,
-      points: points.length,
+      points: series.length,
       actual_worth: portfolioActual,
       counterfactual_worth: portfolioCf,
       gap: portfolioCf == null ? null : round2(portfolioActual - portfolioCf),
@@ -524,6 +665,7 @@ export async function getPerformance(period: Period = "2026", accountId?: string
       sentence: portfolioCf == null
         ? `No ${benchmark} prices came back, so the counterfactual is unavailable.`
         : `If these buys and sells had gone into ${benchmark}, the positions would be worth ${moneyish(portfolioCf)} instead of ${moneyish(portfolioActual)}.`,
+      excluded: rejected,
     },
     benchmarks,
     months,

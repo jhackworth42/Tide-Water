@@ -71,6 +71,8 @@ test("2026 performance defaults to SPY and treats a holding with no trades as a 
   expect(fund.history).toBe("partial");
   expect(fund.history_note).toMatch(/treated as a buy/i);
   expect(perf.portfolio.sentence).toMatch(/SPY/);
+  expect(perf.portfolio.return == null || Math.abs(perf.portfolio.return) < 1.5).toBe(true);
+  if (perf.portfolio.return != null) expect(perf.portfolio.months.map((m: { month: string }) => m.month)).toEqual(expect.arrayContaining(["2026-01", "2026-12"]));
   const replay = (await call("GET", "/investments/counterfactual?benchmark=SPY")).body;
   expect(replay.period).toBe("2026");
   expect(replay.benchmark).toBe("SPY");
@@ -79,6 +81,16 @@ test("2026 performance defaults to SPY and treats a holding with no trades as a 
   const detail = (await call("GET", "/investments/securities/FXAIX?period=2026&benchmark=SPY")).body;
   expect(detail.lots).toEqual([]);
   expect(detail.security.cost_basis_source).toBe("broker");
+});
+
+test("trade dollars use quantity times price and drop dust and non-USD quotes", async () => {
+  const { tradeDollars, tradeSide } = await import("@/server/securities");
+  const base = { trade_key: "x", trade_date: "2026-02-01", side: "buy", raw_type: null, asset: "MAX", asset_name: null, quantity: 1000, price: 0.02, notional_usd: 18_000_000, fee: null, fee_asset: null, account_id: "fid", account_name: "Brokerage", source: "test" };
+  expect(tradeDollars(base)).toBe(20);
+  expect(tradeDollars({ ...base, quantity: 0.0001, price: 1, notional_usd: 0.0001 })).toBeNull();
+  expect(tradeDollars({ ...base, asset_name: "priced in BTC", notional_usd: null })).toBeNull();
+  expect(tradeSide({ side: "A", raw_type: "Close Long", quantity: 2 })).toBe("sell");
+  expect(tradeSide({ side: "B", raw_type: "Open Long", quantity: 2 })).toBe("buy");
 });
 
 test("counterfactual replay buys and sells the benchmark at the trade dates", async () => {

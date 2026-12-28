@@ -71,7 +71,7 @@ export function Performance({ account, onAccount, symbol, onSymbol }: { account:
       <Card>
         <CardHead title={`${data.period} versus ${data.benchmark}`} sub={`${formatFull(data.from)} to ${formatFull(data.to)}. ${data.note}`} />
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Stat label="Portfolio return" value={data.portfolio.return == null ? "–" : signedPercent(data.portfolio.return)} hint={data.method === "time_weighted" ? "Time-weighted" : "Approximate"} tone={data.portfolio.return != null && data.portfolio.return < 0 ? "bad" : "good"} />
+          <Stat label="Portfolio return" value={data.portfolio.return == null ? "–" : signedPercent(data.portfolio.return)} hint={data.method === "time_weighted" ? "Time-weighted" : data.method === "unavailable" ? "Not enough history" : "Approximate"} tone={data.portfolio.return != null && data.portfolio.return < 0 ? "bad" : "good"} />
           <Stat label="Positions now" value={money0(data.portfolio.actual_worth)} />
           <Stat label={`Same money in ${data.benchmark}`} value={data.portfolio.counterfactual_worth == null ? "–" : money0(data.portfolio.counterfactual_worth)} />
           <Stat label="Difference" value={data.portfolio.gap == null ? "–" : signed0(data.portfolio.gap)} hint={data.portfolio.gap_pct == null ? undefined : signedPercent(data.portfolio.gap_pct)} tone={data.portfolio.gap != null && data.portfolio.gap < 0 ? "bad" : "good"} />
