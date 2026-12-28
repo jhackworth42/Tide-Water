@@ -12,7 +12,7 @@ export const COMPARE = ["SPY", "VOO", "VTI", "QQQ", "BTC"] as const;
 export type CompareId = (typeof COMPARE)[number];
 
 const EXTERNAL = /deposit|withdraw|contribution|funding|transfer/i;
-const CASH = /^(CASH|USD|USDC|USDT)$/i;
+const CASH = /^(CASH|USD|USDC|USDT|USDH|USDT0|USDE)$/i;
 
 export type Flow = { date: string; amount: number; action: "buy" | "sell"; label: string; invented: boolean };
 
@@ -518,14 +518,23 @@ export function exclusionReason(input: {
   hasPrice: boolean;
   netWorth: number;
   startValue?: number;
+  tradeUsd?: number;
+  mapped?: boolean;
 }) {
   const { quantity, netWorth } = input;
   const value = positionUsd(input.value, quantity, input.price ?? null);
   if (netWorth > 0 && (value > netWorth || (input.startValue ?? 0) > netWorth)) {
     return "Starting value is larger than net worth.";
   }
-  if (!(value > 1) && !(input.startValue && input.startValue > 1)) {
+  const traded = input.tradeUsd ?? 0;
+  const marked = input.mapped && quantity != null && input.close != null && input.close > 0
+    ? Math.abs(quantity) * input.close
+    : 0;
+  if (!(value > 1) && !(input.startValue && input.startValue > 1) && !(traded > 1) && !(marked > 1)) {
     return "No reliable USD value. Unpriced, dust, or spam positions are left out.";
+  }
+  if (netWorth > 0 && marked > netWorth && !(value > 1) && !(traded > 1)) {
+    return "Starting value is larger than net worth.";
   }
   return null;
 }
@@ -626,6 +635,9 @@ export async function getPerformance(period: Period = "2026", accountId?: string
     const security = book.items.find((s) => s.symbol === symbol);
     const snap = snaps.filter((s) => (s.asset ?? "").toUpperCase() === symbol).at(-1);
     const closes = prices.get(symbol)?.closes ?? [];
+    const mine = trades.filter((t) => (t.asset ?? "").toUpperCase() === symbol && String(t.trade_date ?? "").slice(0, 10) >= from && String(t.trade_date ?? "").slice(0, 10) <= to);
+    const tradeUsd = mine.reduce((sum, t) => sum + (tradeDollars(t) ?? 0), 0);
+    const mapped = priceCandidates(symbol).approximated || /^(DOGE|BTC|ETH|SOL|ARB|UETH|USOL|WETH)$/i.test(symbol);
     const reason = exclusionReason({
       symbol,
       value: security?.value ?? snap?.value ?? 0,
@@ -634,12 +646,18 @@ export async function getPerformance(period: Period = "2026", accountId?: string
       close: closes.at(-1)?.close ?? null,
       hasPrice: closes.length > 0,
       netWorth,
+      tradeUsd,
+      mapped,
     });
     return reason ? [{ symbol, reason }] : [];
   });
   const excludedSet = new Set(excluded.map((row) => row.symbol));
   const kept = symbols.filter((symbol) => !excludedSet.has(symbol));
-  const { opening, tradeAfter } = openingBook(snaps, from, book.items.filter((s) => !excludedSet.has(s.symbol)).map((s) => ({ asset: s.symbol, quantity: s.quantity })), trades, prices, priceFrom, to);
+  const heldForOpen = kept.map((symbol) => ({
+    asset: symbol,
+    quantity: book.items.find((s) => s.symbol === symbol)?.quantity ?? 0,
+  }));
+  const { opening, tradeAfter } = openingBook(snaps, from, heldForOpen, trades, prices, priceFrom, to);
   for (const [symbol, open] of opening) {
     if (netWorth > 0 && open.value > netWorth) {
       opening.delete(symbol);

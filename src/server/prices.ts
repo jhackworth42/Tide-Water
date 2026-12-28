@@ -1,6 +1,6 @@
 const cache = new Map<string, { at: number; closes: Close[] }>();
 const CRYPTO = new Set(["BTC", "ETH", "SOL", "USDC", "USDT", "DOGE", "ADA", "AVAX", "MATIC", "LINK", "DOT", "XRP", "LTC"]);
-const CASH = new Set(["CASH", "USD", "USDC", "USDT"]);
+const CASH = new Set(["CASH", "USD", "USDC", "USDT", "USDH", "USDT0", "USDE"]);
 /** Wrapped or bridged coins that should use the underlying coin's USD price. */
 const ALIAS: Record<string, string> = { WETH: "ETH", UETH: "ETH", USOL: "SOL", WBTC: "BTC", CBBTC: "BTC" };
 /** Tickers whose plain Yahoo symbol is a different asset. */

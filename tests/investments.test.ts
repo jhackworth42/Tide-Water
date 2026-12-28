@@ -139,6 +139,31 @@ test("spam tokens stay out of the counterfactual and a held stock with no trades
   expect(perf.detractors.some((row: { symbol: string }) => row.symbol === "MAX")).toBe(false);
 });
 
+test("a fully sold equity stays in the counterfactual from its buy and sell", async () => {
+  const { exclusionReason } = await import("@/server/securities");
+  expect(exclusionReason({ symbol: "TQQQ", value: 0, quantity: 0, price: 0, close: 54, hasPrice: true, netWorth: 400_000, tradeUsd: 2500 })).toBeNull();
+  expect(exclusionReason({ symbol: "UETH", value: 0, quantity: 2, price: 0, close: 1570, hasPrice: true, netWorth: 400_000, mapped: true })).toBeNull();
+  expect(exclusionReason({ symbol: "MAX", value: 0, quantity: 1_400_000, price: 0, close: 12, hasPrice: true, netWorth: 400_000 })).toMatch(/USD value/);
+  await call("POST", "/accounts", { account_id: "sold", account_name: "Sold book", kind: "investment", balance: 100 });
+  const saved = await call("POST", "/sync/batch", {
+    source: "test",
+    trades: [
+      { trade_key: "coin-buy", account_id: "sold", trade_date: "2026-03-02", asset: "TQQQ", side: "buy", quantity: 10, price: 50, notional_usd: 500 },
+      { trade_key: "coin-sell", account_id: "sold", trade_date: "2026-08-03", asset: "TQQQ", side: "sell", quantity: 10, price: 40, notional_usd: 400 },
+    ],
+  });
+  expect(saved.status).toBe(200);
+  const cf = (await call("GET", "/investments/counterfactual?benchmark=SPY")).body;
+  const tqqq = cf.positions.find((s: { symbol: string }) => s.symbol === "TQQQ");
+  expect(cf.portfolio.excluded.some((row: { symbol: string }) => row.symbol === "TQQQ")).toBe(false);
+  expect(tqqq).toBeTruthy();
+  expect(tqqq.actual_worth).toBe(400);
+  expect(tqqq.counterfactual_worth).toBeGreaterThan(0);
+  const perf = (await call("GET", "/investments/performance?period=2026")).body;
+  const row = perf.positions.find((s: { symbol: string }) => s.symbol === "TQQQ");
+  expect(row.gain).toBe(-100);
+});
+
 test("transaction spending leaves transfers out", async () => {
   await call("POST", "/accounts", { account_id: "chk2", account_name: "Checking", kind: "cash", balance: 100 });
   const today = (await call("GET", "/settings")).body.today;
