@@ -405,7 +405,7 @@ export async function getPerformance(period: Period = "2026", accountId?: string
   ])].filter((s) => s && !CASH.test(s));
 
   const priceFrom = from < "1901-01-01" ? (points[0]?.date ?? to) : from;
-  const priced = await mapPool(symbols.slice(0, 60), 4, async (symbol) => {
+  const priced = await mapPool(symbols.slice(0, 200), 4, async (symbol) => {
     const got = await historicalCloses(symbol, priceFrom, to);
     return [symbol, got] as const;
   });
@@ -539,7 +539,39 @@ export async function getPerformance(period: Period = "2026", accountId?: string
       cash_held_aside: Math.max(0, cashDrag),
       note: "Actual line is the investment account balance. The counterfactual replays each position's opening value and later buys and sells into the benchmark, and keeps unallocated cash aside. A symbol with no price history stays at its opening value until a later snapshot, and that stretch is approximate.",
     },
-    skipped_prices: Math.max(0, symbols.length - 60),
+    skipped_prices: Math.max(0, symbols.length - 200),
+  };
+}
+
+export async function getCounterfactual(benchmark: CompareId = "SPY", period: Period = "2026", accountId?: string) {
+  const perf = await getPerformance(period, accountId, benchmark);
+  return {
+    period: perf.period,
+    from: perf.from,
+    to: perf.to,
+    benchmark: perf.benchmark,
+    note: "Each recorded buy and sell is replayed into the benchmark at the same date and dollar amount. A position with no trades in the window uses its opening value as a starting buy. That opening value is not written as a trade.",
+    portfolio: {
+      actual_worth: perf.portfolio.actual_worth,
+      counterfactual_worth: perf.portfolio.counterfactual_worth,
+      gap: perf.portfolio.gap,
+      gap_pct: perf.portfolio.gap_pct,
+      sentence: perf.portfolio.sentence,
+    },
+    positions: perf.positions.map((row) => ({
+      symbol: row.symbol,
+      name: row.name,
+      actual_worth: row.actual_worth,
+      counterfactual_worth: row.counterfactual_worth,
+      gap: row.counterfactual_gap,
+      gap_pct: row.counterfactual_gap_pct,
+      history: row.history,
+      history_note: row.history_note,
+      sentence: row.counterfactual_worth == null
+        ? null
+        : `If your ${row.symbol} buys had gone into ${perf.benchmark} you'd have ${moneyish(row.counterfactual_worth)} instead of ${moneyish(row.actual_worth)}.`,
+    })),
+    timeline: perf.timeline,
   };
 }
 

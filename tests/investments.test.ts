@@ -71,6 +71,11 @@ test("2026 performance defaults to SPY and treats a holding with no trades as a 
   expect(fund.history).toBe("partial");
   expect(fund.history_note).toMatch(/treated as a buy/i);
   expect(perf.portfolio.sentence).toMatch(/SPY/);
+  const replay = (await call("GET", "/investments/counterfactual?benchmark=SPY")).body;
+  expect(replay.period).toBe("2026");
+  expect(replay.benchmark).toBe("SPY");
+  expect(replay.positions.some((s: { symbol: string }) => s.symbol === "FXAIX")).toBe(true);
+  expect((await call("GET", "/counterfactual?benchmark=QQQ")).body.benchmark).toBe("QQQ");
   const detail = (await call("GET", "/investments/securities/FXAIX?period=2026&benchmark=SPY")).body;
   expect(detail.lots).toEqual([]);
   expect(detail.security.cost_basis_source).toBe("broker");

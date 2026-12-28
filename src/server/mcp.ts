@@ -10,7 +10,7 @@ import { listCategories } from "./categories";
 import { getCardCredits } from "./credits";
 import { badRequest } from "./errors";
 import { getHoldings, getPortfolio, listTrades } from "./investments";
-import { COMPARE, getPerformance, getSecurity, listLots, listSecurities, PERIODS } from "./securities";
+import { COMPARE, getCounterfactual, getPerformance, getSecurity, listLots, listSecurities, PERIODS } from "./securities";
 import { getNetWorth } from "./networth";
 import { getRecurring, upcomingFrom } from "./recurring";
 import { applyRules, createRule } from "./rules";
@@ -129,6 +129,14 @@ tool({ name: "get_investment_performance", title: "Investment performance",
   run: ({ period, account_id, benchmark, symbol }) => symbol
     ? getSecurity(symbol, period ?? "2026", benchmark ?? "SPY")
     : getPerformance(period ?? "2026", account_id, benchmark ?? "SPY") });
+tool({ name: "get_investment_counterfactual", title: "Benchmark counterfactual",
+  description: "Replay every recorded buy and sell into SPY, or another benchmark, at the same dates and dollar amounts. Defaults to calendar 2026 and SPY. Returns the portfolio comparison, each security, and the timeline. Does not invent trades.",
+  input: z.object({
+    period: z.enum(PERIODS).optional(),
+    account_id: z.string().optional(),
+    benchmark: z.enum(COMPARE).optional(),
+  }),
+  run: ({ period, account_id, benchmark }) => getCounterfactual(benchmark ?? "SPY", period ?? "2026", account_id) });
 tool({ name: "upsert_sync_batch", title: "Sync data in", write: true,
   description: `Upsert accounts, balances, transactions, trades, cash_flows and positions in one all-or-nothing call. Safe to repeat: rows are keyed on account_id, transaction_id, trade_key, flow_key and snapshot_key, and a stable key is derived when one is left out. Trades and cash flows already stored are not changed unless update is true. ${SIGNS}`,
   input: s.syncBatchBody, run: (a) => syncBatch(a) });

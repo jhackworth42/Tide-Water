@@ -113,7 +113,7 @@ test("MCP lists every tool, runs them, and reports failures as tool errors", asy
   const names = (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })).body.result.tools.map((t: { name: string }) => t.name);
   expect(names).toEqual([
     "get_net_worth", "list_accounts", "query_transactions", "get_budget_status", "get_spending_breakdown", "list_recurring",
-    "list_card_credits", "get_portfolio_holdings", "query_trades", "list_securities", "list_security_lots", "get_investment_performance",
+    "list_card_credits", "get_portfolio_holdings", "query_trades", "list_securities", "list_security_lots", "get_investment_performance", "get_investment_counterfactual",
     "upsert_sync_batch", "update_transaction", "create_category_rule",
     "list_wallets", "add_wallet", "sync_wallets",
   ]);

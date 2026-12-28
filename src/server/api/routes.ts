@@ -247,6 +247,23 @@ route({ method: "GET", path: "/investments/performance", tag: "Investments",
     benchmark: z.enum(securities.COMPARE).optional(),
   }),
   handler: ({ query }) => securities.getPerformance(query.period ?? "2026", query.account_id, query.benchmark ?? "SPY") });
+route({ method: "GET", path: "/investments/counterfactual", tag: "Investments",
+  summary: "Replay 2026 buys and sells into SPY or another benchmark",
+  description: "Defaults to calendar 2026 and SPY. Same dates and dollar amounts. Opening values with no trade history are labeled starting buys and are not stored as trades.",
+  query: z.object({
+    period: z.enum(securities.PERIODS).optional(),
+    account_id: s.id.optional(),
+    benchmark: z.enum(securities.COMPARE).optional(),
+  }),
+  handler: ({ query }) => securities.getCounterfactual(query.benchmark ?? "SPY", query.period ?? "2026", query.account_id) });
+route({ method: "GET", path: "/counterfactual", tag: "Investments",
+  summary: "Replay buys and sells into a benchmark",
+  query: z.object({
+    period: z.enum(securities.PERIODS).optional(),
+    account_id: s.id.optional(),
+    benchmark: z.enum(securities.COMPARE).optional(),
+  }),
+  handler: ({ query }) => securities.getCounterfactual(query.benchmark ?? "SPY", query.period ?? "2026", query.account_id) });
 route({ method: "GET", path: "/goals", tag: "Goals", summary: "Savings goals and progress", handler: () => goals.listGoals() });
 route({ method: "POST", path: "/goals", tag: "Goals", summary: "Create a savings goal",
   body: z.object({
