@@ -1,16 +1,36 @@
 const cache = new Map<string, { at: number; closes: Close[] }>();
 const CRYPTO = new Set(["BTC", "ETH", "SOL", "USDC", "USDT", "DOGE", "ADA", "AVAX", "MATIC", "LINK", "DOT", "XRP", "LTC"]);
 const CASH = new Set(["CASH", "USD", "USDC", "USDT"]);
+/** Wrapped or bridged coins that should use the underlying coin's USD price. */
+const ALIAS: Record<string, string> = { WETH: "ETH", UETH: "ETH", USOL: "SOL", WBTC: "BTC", CBBTC: "BTC" };
+/** Tickers whose plain Yahoo symbol is a different asset. */
+const CRYPTO_QUOTE: Record<string, string[]> = {
+  ARB: ["ARB11841-USD", "ARB-USD"],
+  POL: ["POL28321-USD"],
+};
 
 export type Close = { date: string; close: number };
 
 /** Yahoo symbol for a ledger ticker. Perps use the spot coin and are labeled as an approximation. */
 export function priceSymbol(asset: string) {
   const raw = asset.toUpperCase();
-  const base = raw.replace(/-PERP$/, "").replace(/-USD$/, "");
+  if (raw.endsWith("-USD") && !ALIAS[raw.replace(/-USD$/, "")]) return { symbol: raw, approximated: false, cash: false };
+  const stripped = raw.replace(/-PERP$/, "").replace(/-USD$/, "");
+  const base = ALIAS[stripped] ?? (stripped === "ARB" ? "ARB11841" : stripped);
   if (CASH.has(base)) return { symbol: base, approximated: false, cash: true };
-  if (CRYPTO.has(base) || raw.endsWith("-PERP")) return { symbol: `${base}-USD`, approximated: raw.endsWith("-PERP"), cash: false };
+  if (CRYPTO.has(base) || raw.endsWith("-PERP") || ALIAS[stripped] || stripped === "ARB") {
+    return { symbol: `${base}-USD`, approximated: raw.endsWith("-PERP") || Boolean(ALIAS[stripped]), cash: false };
+  }
   return { symbol: base.replace(".", "-"), approximated: false, cash: false };
+}
+
+/** Quotes to try when a ticker can mean more than one asset. The position's own price picks the match. */
+export function priceCandidates(asset: string) {
+  const raw = asset.toUpperCase();
+  const primary = priceSymbol(raw);
+  const extra = CRYPTO_QUOTE[raw] ?? [];
+  const symbols = [primary.symbol, ...extra, raw.endsWith("-USD") || primary.cash ? "" : `${raw}-USD`];
+  return { ...primary, symbols: [...new Set(symbols.filter(Boolean))] };
 }
 
 async function yahoo(symbol: string, from: string, to: string): Promise<Close[]> {

@@ -112,7 +112,11 @@ test("counterfactual replay buys and sells the benchmark at the trade dates", as
 
 test("spam tokens stay out of the counterfactual and a held stock with no trades still replays", async () => {
   const { sanityProblems, exclusionReason } = await import("@/server/securities");
-  expect(exclusionReason({ symbol: "MAX", value: 0, quantity: 1_400_000, close: 12, hasPrice: true, netWorth: 400_000 })).toMatch(/USD value/);
+  expect(exclusionReason({ symbol: "MAX", value: 0, quantity: 1_400_000, price: 0, close: 12, hasPrice: true, netWorth: 400_000 })).toMatch(/USD value/);
+  expect(exclusionReason({ symbol: "COIN", value: 0, quantity: 10, price: 98, close: 98, hasPrice: true, netWorth: 400_000 })).toBeNull();
+  const { priceSymbol } = await import("@/server/prices");
+  expect(priceSymbol("WETH").symbol).toBe("ETH-USD");
+  expect(priceSymbol("USOL").symbol).toBe("SOL-USD");
   await call("POST", "/accounts", { account_id: "wal", account_name: "Wallet", kind: "crypto", balance: 4385 });
   const saved = await call("POST", "/sync/batch", {
     source: "test",

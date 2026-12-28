@@ -3,7 +3,7 @@ import { listAccounts } from "./accounts";
 import { benchmarkCloses, type BenchmarkId } from "./benchmarks";
 import { sql } from "./db";
 import { getHoldings } from "./investments";
-import { closeOn, historicalCloses, mapPool, type Close } from "./prices";
+import { closeOn, historicalCloses, mapPool, priceCandidates, type Close } from "./prices";
 import { getToday, round2 } from "./settings";
 
 export const PERIODS = ["2026", "YTD", "1M", "3M", "1Y", "ALL"] as const;
@@ -211,6 +211,7 @@ export async function listSecurities(accountId?: string) {
       name: rows[0].asset_name,
       accounts: [...new Set(rows.map((h) => h.account_name).filter(Boolean))] as string[],
       quantity,
+      price: rows.find((h) => h.price != null)?.price ?? null,
       avg_cost: cost != null && quantity ? round2(cost / quantity) : null,
       cost_basis: cost,
       cost_basis_source: buys.length === 0 && cost != null ? "broker" : buys.length ? "trades" : "unknown",
@@ -232,16 +233,23 @@ export async function listSecurities(accountId?: string) {
   return { items, portfolio_value: round2(portfolio) };
 }
 
-type Snap = { account_id: string | null; asset: string; snapshot_date: string; value: number };
+type Snap = { account_id: string | null; asset: string; snapshot_date: string; value: number; quantity: number | null; price: number | null };
 
 async function snapshots(accountId?: string) {
   return sql<Snap>(
-    `select account_id, asset, snapshot_date, coalesce(value_usd, 0) as value
+    `select account_id, asset, snapshot_date, coalesce(value_usd, 0) as value, quantity, price
      from positions_snapshots
      where ($1::varchar is null or account_id = $1) and asset is not null
      order by snapshot_date`,
     [accountId ?? null],
   );
+}
+
+/** USD value from the broker's value, or from its own price times quantity. */
+export function positionUsd(value: number, quantity: number | null, price: number | null) {
+  if (value > 1) return value;
+  if (price != null && price > 0 && quantity != null && Math.abs(quantity) > 0) return Math.abs(quantity) * price;
+  return value;
 }
 
 function openingBook(
@@ -505,22 +513,20 @@ export function exclusionReason(input: {
   symbol: string;
   value: number;
   quantity: number | null;
+  price?: number | null;
   close: number | null;
   hasPrice: boolean;
   netWorth: number;
   startValue?: number;
 }) {
-  const { value, quantity, close, hasPrice, netWorth } = input;
+  const { quantity, netWorth } = input;
+  const value = positionUsd(input.value, quantity, input.price ?? null);
   if (netWorth > 0 && (value > netWorth || (input.startValue ?? 0) > netWorth)) {
     return "Starting value is larger than net worth.";
   }
   if (!(value > 1) && !(input.startValue && input.startValue > 1)) {
     return "No reliable USD value. Unpriced, dust, or spam positions are left out.";
   }
-  if (hasPrice && !priceAgrees(quantity, value, close)) {
-    return "The market quote does not match this position's USD value.";
-  }
-  if (!hasPrice && !(value > 1)) return "No reliable USD price.";
   return null;
 }
 
@@ -592,17 +598,39 @@ export async function getPerformance(period: Period = "2026", accountId?: string
 
   const priceFrom = from < "1901-01-01" ? (points[0]?.date ?? to) : from;
   const priced = await mapPool(symbols.slice(0, 200), 4, async (symbol) => {
-    const got = await historicalCloses(symbol, priceFrom, to);
-    return [symbol, got] as const;
+    const security = book.items.find((s) => s.symbol === symbol);
+    const snap = snaps.filter((s) => (s.asset ?? "").toUpperCase() === symbol).at(-1);
+    const quantity = security?.quantity ?? snap?.quantity ?? null;
+    const brokerPrice = security?.price ?? snap?.price ?? null;
+    const brokerValue = positionUsd(security?.value ?? snap?.value ?? 0, quantity, brokerPrice);
+    const target = brokerPrice && brokerPrice > 0 ? brokerPrice : quantity && brokerValue > 1 ? brokerValue / Math.abs(quantity) : null;
+    const candidates = priceCandidates(symbol);
+    let best: { symbol: string; approximated: boolean; cash: boolean; closes: Close[] } | null = null;
+    let bestGap = Infinity;
+    for (const candidate of candidates.symbols) {
+      const got = await historicalCloses(candidate, priceFrom, to);
+      const close = got.closes.at(-1)?.close;
+      if (!close) continue;
+      const gap = target && target > 0 ? Math.abs(close / target - 1) : 0;
+      if (!best || gap < bestGap) {
+        best = { symbol: candidate, approximated: candidates.approximated || candidate !== candidates.symbol, cash: false, closes: got.closes };
+        bestGap = gap;
+      }
+      if (target && gap <= 0.25) break;
+    }
+    const usable = best && (target == null || bestGap <= 0.75) ? best : { symbol: candidates.symbol, approximated: candidates.approximated, cash: candidates.cash, closes: [] as Close[] };
+    return [symbol, usable] as const;
   });
   const prices = new Map(priced);
   const excluded = symbols.flatMap((symbol) => {
     const security = book.items.find((s) => s.symbol === symbol);
+    const snap = snaps.filter((s) => (s.asset ?? "").toUpperCase() === symbol).at(-1);
     const closes = prices.get(symbol)?.closes ?? [];
     const reason = exclusionReason({
       symbol,
-      value: security?.value ?? 0,
-      quantity: security?.quantity ?? null,
+      value: security?.value ?? snap?.value ?? 0,
+      quantity: security?.quantity ?? snap?.quantity ?? null,
+      price: security?.price ?? snap?.price ?? null,
       close: closes.at(-1)?.close ?? null,
       hasPrice: closes.length > 0,
       netWorth,
