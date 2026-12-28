@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.next-*/
+.pglite/
+.env*
+*.tsbuildinfo
+next-env.d.ts
+*.duckdb
+*.duckdb.wal
+parquet/
+__pycache__/
+test-results/
+.DS_Store

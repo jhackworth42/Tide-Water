@@ -1,0 +1,213 @@
+import { z } from "zod";
+import { addDays, monthStart } from "@/lib/dates";
+import * as s from "./api/schemas";
+import { readJson, toApiError } from "./api/handle";
+import { listAccounts, KINDS } from "./accounts";
+import { authorize } from "./auth";
+import { getBudgetStatus } from "./budgets";
+import { spendingByCategory, topMerchants } from "./cashflow";
+import { listCategories } from "./categories";
+import { getCardCredits } from "./credits";
+import { badRequest } from "./errors";
+import { getHoldings, getPortfolio, listTrades } from "./investments";
+import { getNetWorth } from "./networth";
+import { getRecurring, upcomingFrom } from "./recurring";
+import { applyRules, createRule } from "./rules";
+import { ensureSeeded } from "./seed";
+import { getToday } from "./settings";
+import { syncBatch } from "./sync";
+import { listTransactions, updateTransaction } from "./transactions";
+
+type Tool = {
+  name: string;
+  title: string;
+  description: string;
+  input: z.ZodType;
+  write?: boolean;
+  run: (args: never) => Promise<unknown>;
+};
+const tools: Tool[] = [];
+function tool<T extends z.ZodType>(t: Omit<Tool, "input" | "run"> & { input: T; run: (args: z.output<T>) => Promise<unknown> }) {
+  tools.push(t as unknown as Tool);
+}
+
+const SIGNS = "Amounts are signed: negative is money out, positive is money in.";
+const thin = <T,>(points: T[], keep: number) => {
+  const step = Math.max(1, Math.ceil(points.length / keep));
+  return points.filter((_, i) => (points.length - 1 - i) % step === 0);
+};
+
+tool({ name: "get_net_worth", title: "Net worth",
+  description: "Current net worth, assets, liabilities, totals by account group, and the trend over a range.",
+  input: z.object({ range: s.range.optional() }),
+  run: async ({ range }) => {
+    const n = await getNetWorth(range ?? "6M");
+    return { ...n, points: thin(n.points, 30) };
+  } });
+tool({ name: "list_accounts", title: "Accounts",
+  description: "Accounts with balances, institution, last4, and card limits, utilization and due dates. For credit cards and loans, balance is the amount owed.",
+  input: z.object({ kind: z.enum(KINDS).optional(), include_inactive: z.boolean().optional() }),
+  run: async (a) => ({ accounts: await listAccounts(a) }) });
+tool({ name: "query_transactions", title: "Transactions",
+  description: `Search transactions by text, account, category, date, amount, status or review state. ${SIGNS} Returns totals for every match and up to 200 rows. Also lists the category ids.`,
+  input: z.object({
+    search: z.string().max(200).optional(), account_id: z.array(z.string()).max(50).optional(),
+    category_id: z.array(z.string()).max(50).optional().describe('Category ids. "none" finds uncategorized.'),
+    from: s.date.optional(), to: s.date.optional(),
+    min_amount: z.number().min(0).optional().describe("Smallest amount, ignoring sign"),
+    max_amount: z.number().min(0).optional().describe("Largest amount, ignoring sign"),
+    status: z.enum(["posted", "pending"]).optional(), recurring: z.boolean().optional(),
+    reviewed: z.boolean().optional().describe("false returns the review queue"),
+    excluded: z.boolean().optional(), tag: z.string().max(60).optional(),
+    kind: z.enum(["expense", "income", "transfer"]).optional(),
+    sort: z.string().max(200).optional().describe("For example date:desc or amount:asc"),
+    limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional(),
+  }),
+  run: async (a) => {
+    const [t, categories] = await Promise.all([listTransactions({ ...a, limit: a.limit ?? 50 }), listCategories()]);
+    return { ...t, categories: categories.map((c) => ({ category_id: c.category_id, name: c.name, kind: c.kind })) };
+  } });
+tool({ name: "get_budget_status", title: "Budget status",
+  description: "Budget, spending, remaining and pace for a month, by category. Defaults to this month.",
+  input: z.object({ month: s.month.optional() }), run: ({ month }) => getBudgetStatus(month) });
+tool({ name: "get_spending_breakdown", title: "Spending breakdown",
+  description: "Spending by category and top merchants for a date range, next to the same number of days before it. Defaults to this month.",
+  input: z.object({ from: s.date.optional(), to: s.date.optional() }),
+  run: async (a) => {
+    const today = await getToday();
+    const from = a.from ?? monthStart(today);
+    const to = a.to ?? today;
+    const [spending, merchants] = await Promise.all([spendingByCategory(from, to), topMerchants(from, to, { limit: 15 })]);
+    return { ...spending, merchants };
+  } });
+tool({ name: "list_recurring", title: "Recurring",
+  description: "Recurring bills, subscriptions and income, monthly and yearly totals, and what is due soon.",
+  input: z.object({ upcoming_days: z.number().int().min(1).max(366).optional() }),
+  run: async (a) => {
+    const r = await getRecurring();
+    return { ...r, upcoming: upcomingFrom(r.items, a.upcoming_days ?? 30) };
+  } });
+tool({ name: "list_card_credits", title: "Card credits",
+  description: "Card perks and statement credits with used and remaining amounts and expiry dates.",
+  input: z.object({ account_id: z.string().optional() }), run: ({ account_id }) => getCardCredits(account_id) });
+tool({ name: "get_portfolio_holdings", title: "Portfolio",
+  description: "Investment value, cost basis, unrealized gains, allocation and every current position.",
+  input: z.object({ account_id: z.string().optional(), asset_class: z.string().optional() }),
+  run: async (a) => {
+    const [{ points: _points, ...portfolio }, holdings] = await Promise.all([getPortfolio("1M"), getHoldings(a)]);
+    return { ...portfolio, holdings };
+  } });
+tool({ name: "query_trades", title: "Trades",
+  description: "Search the per-trade ledger. Defaults to the last 365 days. Cash sweeps are left out unless asked for.",
+  input: z.object({
+    account_id: z.string().optional(), asset: z.string().optional(), side: z.string().optional(),
+    asset_class: z.string().optional(), from: s.date.optional(), to: s.date.optional(), search: z.string().max(200).optional(),
+    include_cash_sweeps: z.boolean().optional(), limit: z.number().int().min(1).max(500).optional(),
+    offset: z.number().int().min(0).optional(),
+  }),
+  run: async (a) => listTrades({ ...a, from: a.from ?? addDays(await getToday(), -365) }) });
+tool({ name: "upsert_sync_batch", title: "Sync data in", write: true,
+  description: `Upsert accounts, balances, transactions, trades, cash_flows and positions in one all-or-nothing call. Safe to repeat: rows are keyed on account_id, transaction_id, trade_key, flow_key and snapshot_key, and a stable key is derived when one is left out. Trades and cash flows already stored are not changed unless update is true. ${SIGNS}`,
+  input: s.syncBatchBody, run: (a) => syncBatch(a) });
+tool({ name: "update_transaction", title: "Edit a transaction", write: true,
+  description: "Change a transaction's category, name, tags, notes, reviewed or excluded flag. Tags replace the current ones.",
+  input: z.object({
+    transaction_id: s.id, category_id: s.id.nullable().optional(), merchant: z.string().min(1).max(300).optional(),
+    tags: z.array(z.string().min(1).max(60)).max(30).optional(), notes: z.string().max(2000).nullable().optional(),
+    reviewed: z.boolean().optional(), excluded: z.boolean().optional(),
+  }),
+  run: ({ transaction_id, ...changes }) => updateTransaction(transaction_id, changes) });
+tool({ name: "create_category_rule", title: "Add a rule", write: true,
+  description: "Create an auto-categorization rule for new transactions. Set apply_to_existing to also run it over recorded ones; categories picked by hand stay.",
+  input: s.ruleBody.extend({ apply_to_existing: z.boolean().optional() }),
+  run: async ({ apply_to_existing, ...rule }) => {
+    const created = await createRule({ ...rule, add_tags: rule.add_tags ?? [] });
+    return { rule: created, applied: apply_to_existing ? await applyRules({ rule_id: created.rule_id }) : null };
+  } });
+
+const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const descriptors = tools.map((t) => {
+  const { $schema: _drop, ...inputSchema } = z.toJSONSchema(t.input, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+  return {
+    name: t.name,
+    title: t.title,
+    description: t.description,
+    inputSchema,
+    annotations: { readOnlyHint: !t.write, destructiveHint: false, idempotentHint: t.name !== "create_category_rule", openWorldHint: false },
+  };
+});
+
+const message = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.union([z.string(), z.number(), z.null()]).optional(),
+  method: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+type Reply = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; error?: { code: number; message: string } };
+
+async function dispatch(raw: unknown): Promise<Reply | null> {
+  const parsed = message.safeParse(raw);
+  if (!parsed.success) return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Not a JSON-RPC 2.0 message" } };
+  const { id, method, params = {} } = parsed.data;
+  // Notifications and responses from the client get no reply.
+  if (id === undefined || id === null || !method) return null;
+  const ok = (result: unknown): Reply => ({ jsonrpc: "2.0", id, result });
+  const fail = (code: number, text: string): Reply => ({ jsonrpc: "2.0", id, error: { code, message: text } });
+  switch (method) {
+    case "initialize": {
+      const asked = String(params.protocolVersion ?? "");
+      return ok({
+        protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "personal-finance", title: "Personal finance", version: "1.0.0" },
+        instructions: `Reads and updates one person's finances. ${SIGNS} Balances of credit cards and loans are the amount owed. Rows whose source is "sample" are invented demo data.`,
+      });
+    }
+    case "ping":
+      return ok({});
+    case "tools/list":
+      return ok({ tools: descriptors });
+    case "tools/call": {
+      const t = tools.find((x) => x.name === params.name);
+      if (!t) return fail(-32602, `Unknown tool: ${String(params.name)}`);
+      try {
+        const result = await t.run(t.input.parse(params.arguments ?? {}) as never);
+        return ok({ content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result });
+      } catch (error) {
+        const e = toApiError(error);
+        return ok({ content: [{ type: "text", text: `${e.message}${e.details ? ` ${JSON.stringify(e.details)}` : ""}` }], isError: true });
+      }
+    }
+    default:
+      return fail(-32601, `Unknown method: ${method}`);
+  }
+}
+
+/** Streamable HTTP without sessions: every POST is answered with plain JSON. */
+export async function handleMcp(request: Request): Promise<Response> {
+  const headers = { "cache-control": "private, no-store" };
+  try {
+    await authorize(request);
+    if (request.method !== "POST") {
+      return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Use POST" } }, { status: 405, headers: { ...headers, allow: "POST" } });
+    }
+    const body = await readJson(request);
+    await ensureSeeded();
+    if (Array.isArray(body)) {
+      if (body.length === 0 || body.length > 20) throw badRequest("Send 1 to 20 messages in a batch");
+      const replies: Reply[] = [];
+      for (const m of body) {
+        const reply = await dispatch(m);
+        if (reply) replies.push(reply);
+      }
+      return replies.length ? Response.json(replies, { headers }) : new Response(null, { status: 202, headers });
+    }
+    const reply = await dispatch(body);
+    return reply ? Response.json(reply, { headers }) : new Response(null, { status: 202, headers });
+  } catch (error) {
+    const e = toApiError(error);
+    return Response.json({ jsonrpc: "2.0", id: null, error: { code: e.status === 401 ? -32001 : -32000, message: e.message } },
+      { status: e.status, headers: e.status === 401 ? { ...headers, "www-authenticate": "Bearer" } : headers });
+  }
+}

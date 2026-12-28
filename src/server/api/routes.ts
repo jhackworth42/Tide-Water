@@ -1,0 +1,267 @@
+import { z } from "zod";
+import { monthStart } from "@/lib/dates";
+import * as accounts from "../accounts";
+import { ask, EXAMPLES } from "../ask";
+import type { Caller } from "../auth";
+import * as budgets from "../budgets";
+import { monthlyCashFlow, spendingByCategory, topMerchants } from "../cashflow";
+import * as categories from "../categories";
+import * as credits from "../credits";
+import { badRequest } from "../errors";
+import { exportTable, exportTransactions, EXPORTS, type ExportTable } from "../export";
+import { getInsights } from "../insights";
+import * as investments from "../investments";
+import { getNetWorth } from "../networth";
+import { getOverview } from "../overview";
+import * as recurring from "../recurring";
+import * as rules from "../rules";
+import * as seed from "../seed";
+import { getSetting, getToday, setSetting } from "../settings";
+import { listRuns, syncBatch } from "../sync";
+import * as transactions from "../transactions";
+import * as s from "./schemas";
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+type Args<Q, B> = { query: Q; body: B; params: Record<string, string>; caller: Caller };
+export type Route = {
+  method: Method;
+  path: string;
+  tag: string;
+  summary: string;
+  description?: string;
+  query?: z.ZodType;
+  body?: z.ZodType;
+  csv?: boolean;
+  handler: (args: Args<never, never>) => Promise<unknown>;
+};
+
+export const routes: Route[] = [];
+
+function route<Q extends z.ZodType, B extends z.ZodType>(
+  spec: Omit<Route, "handler" | "query" | "body"> & {
+    query?: Q;
+    body?: B;
+    handler: (args: Args<z.output<Q>, z.output<B>>) => Promise<unknown>;
+  },
+) {
+  routes.push(spec as unknown as Route);
+}
+
+const none = z.object({});
+const rangeQuery = z.object({ range: s.range.optional() });
+
+/* ---- overview and analytics ---- */
+
+route({ method: "GET", path: "/overview", tag: "Analytics", summary: "Everything on the dashboard", query: rangeQuery,
+  handler: ({ query }) => getOverview(query.range ?? "6M") });
+route({ method: "GET", path: "/net-worth", tag: "Analytics", summary: "Net worth, its history and totals by account group",
+  query: rangeQuery, handler: ({ query }) => getNetWorth(query.range ?? "6M") });
+route({ method: "GET", path: "/analytics/cash-flow", tag: "Analytics", summary: "Income, spending and savings rate by month",
+  query: z.object({ months: s.int(1, 60).optional() }),
+  handler: async ({ query }) => ({ months: await monthlyCashFlow(query.months ?? 12) }) });
+route({ method: "GET", path: "/analytics/spending", tag: "Analytics",
+  summary: "Spending by category and merchant, next to the period before",
+  query: z.object({ from: s.date.optional(), to: s.date.optional(), category_id: s.id.optional() }),
+  handler: async ({ query }) => {
+    const today = await getToday();
+    const from = query.from ?? monthStart(today);
+    const to = query.to ?? today;
+    if (from > to) throw badRequest("from is after to");
+    const [spending, merchants] = await Promise.all([
+      spendingByCategory(from, to), topMerchants(from, to, { category_id: query.category_id, limit: 15 }),
+    ]);
+    return { ...spending, merchants };
+  } });
+route({ method: "GET", path: "/insights", tag: "Analytics",
+  summary: "Spending anomalies, subscription changes, unused credits and savings", handler: () => getInsights() });
+route({ method: "POST", path: "/ask", tag: "Analytics", summary: "Answer a plain-English question about the data",
+  description: "Matches the question to a built-in query. No language model is involved.",
+  body: z.object({ question: z.string().trim().min(1).max(300) }), handler: ({ body }) => ask(body.question) });
+route({ method: "GET", path: "/ask/examples", tag: "Analytics", summary: "Questions to try", handler: async () => ({ examples: EXAMPLES }) });
+
+/* ---- accounts ---- */
+
+route({ method: "GET", path: "/accounts", tag: "Accounts", summary: "List accounts with balances",
+  query: z.object({ kind: z.enum(accounts.KINDS).optional(), include_inactive: s.flag.optional() }),
+  handler: async ({ query }) => ({ items: await accounts.listAccounts(query) }) });
+route({ method: "POST", path: "/accounts", tag: "Accounts", summary: "Add an account", body: s.accountCreate,
+  handler: ({ body }) => accounts.createAccount(body) });
+route({ method: "GET", path: "/accounts/{account_id}", tag: "Accounts", summary: "One account with its balance history",
+  handler: ({ params }) => accounts.getAccount(params.account_id) });
+route({ method: "PATCH", path: "/accounts/{account_id}", tag: "Accounts", summary: "Edit an account or record today's balance",
+  body: s.accountPatch, handler: ({ params, body }) => accounts.updateAccount(params.account_id, body) });
+route({ method: "DELETE", path: "/accounts/{account_id}", tag: "Accounts",
+  summary: "Delete an account and everything recorded against it",
+  handler: ({ params }) => accounts.deleteAccount(params.account_id) });
+
+/* ---- transactions ---- */
+
+route({ method: "GET", path: "/transactions", tag: "Transactions", summary: "Search and filter transactions",
+  query: s.transactionQuery, handler: ({ query }) => transactions.listTransactions(query) });
+route({ method: "GET", path: "/transactions/export.csv", tag: "Transactions", summary: "Download matching transactions as CSV",
+  query: s.transactionQuery, csv: true, handler: ({ query }) => exportTransactions(query) });
+route({ method: "POST", path: "/transactions", tag: "Transactions", summary: "Add a transaction", body: s.transactionCreate,
+  handler: ({ body }) => transactions.createTransaction(body) });
+route({ method: "POST", path: "/transactions/bulk", tag: "Transactions", summary: "Make the same change to many transactions",
+  body: s.transactionBulk, handler: ({ body }) => transactions.updateTransactions(body.transaction_ids, body.changes) });
+route({ method: "POST", path: "/transactions/bulk-delete", tag: "Transactions", summary: "Delete many transactions",
+  body: z.object({ transaction_ids: z.array(s.id).min(1).max(5000) }),
+  handler: ({ body }) => transactions.deleteTransactions(body.transaction_ids) });
+route({ method: "GET", path: "/transactions/{transaction_id}", tag: "Transactions", summary: "One transaction",
+  handler: ({ params }) => transactions.getTransaction(params.transaction_id) });
+route({ method: "PATCH", path: "/transactions/{transaction_id}", tag: "Transactions", summary: "Edit a transaction",
+  body: s.transactionPatch, handler: ({ params, body }) => transactions.updateTransaction(params.transaction_id, body) });
+route({ method: "PUT", path: "/transactions/{transaction_id}/splits", tag: "Transactions",
+  summary: "Split a transaction across categories", body: s.splitsBody,
+  handler: ({ params, body }) => transactions.setSplits(params.transaction_id, body.splits) });
+route({ method: "DELETE", path: "/transactions/{transaction_id}", tag: "Transactions", summary: "Delete a transaction",
+  handler: async ({ params }) => {
+    await transactions.getTransaction(params.transaction_id);
+    return transactions.deleteTransactions([params.transaction_id]);
+  } });
+route({ method: "GET", path: "/tags", tag: "Transactions", summary: "Tags in use",
+  handler: async () => ({ items: await transactions.listTags() }) });
+
+/* ---- categories and rules ---- */
+
+route({ method: "GET", path: "/categories", tag: "Categories", summary: "List categories",
+  handler: async () => ({ items: await categories.listCategories() }) });
+route({ method: "POST", path: "/categories", tag: "Categories", summary: "Add a category", body: s.categoryCreate,
+  handler: ({ body }) => categories.createCategory(body) });
+route({ method: "PATCH", path: "/categories/{category_id}", tag: "Categories", summary: "Edit a category",
+  body: s.categoryPatch, handler: ({ params, body }) => categories.updateCategory(params.category_id, body) });
+route({ method: "DELETE", path: "/categories/{category_id}", tag: "Categories",
+  summary: "Delete a category, moving its transactions to another or leaving them uncategorized",
+  query: z.object({ move_to: s.id.optional() }),
+  handler: ({ params, query }) => categories.deleteCategory(params.category_id, query.move_to) });
+route({ method: "GET", path: "/rules", tag: "Rules", summary: "List auto-categorization rules",
+  handler: async () => ({ items: await rules.listRules() }) });
+route({ method: "POST", path: "/rules", tag: "Rules", summary: "Add a rule",
+  description: "New transactions run through it. Use the apply endpoint for ones already recorded.", body: s.ruleBody,
+  handler: ({ body }) => rules.createRule({ ...body, add_tags: body.add_tags ?? [] }) });
+route({ method: "POST", path: "/rules/apply", tag: "Rules", summary: "Apply every rule to recorded transactions",
+  body: s.ruleApply, handler: ({ body }) => rules.applyRules(body) });
+route({ method: "PATCH", path: "/rules/{rule_id}", tag: "Rules", summary: "Edit a rule", body: s.ruleBody,
+  handler: ({ params, body }) => rules.updateRule(params.rule_id, body) });
+route({ method: "DELETE", path: "/rules/{rule_id}", tag: "Rules", summary: "Delete a rule",
+  handler: ({ params }) => rules.deleteRule(params.rule_id) });
+route({ method: "POST", path: "/rules/{rule_id}/apply", tag: "Rules", summary: "Apply one rule to recorded transactions",
+  body: s.ruleApply, handler: ({ params, body }) => rules.applyRules({ ...body, rule_id: params.rule_id }) });
+
+/* ---- budgets, recurring, credits ---- */
+
+route({ method: "GET", path: "/budgets", tag: "Budgets", summary: "Budget status for a month",
+  query: z.object({ month: s.month.optional() }), handler: ({ query }) => budgets.getBudgetStatus(query.month) });
+route({ method: "PUT", path: "/budgets", tag: "Budgets", summary: "Set a category's budget", body: s.budgetBody,
+  handler: ({ body }) => budgets.setBudget(body) });
+route({ method: "DELETE", path: "/budgets/{category_id}", tag: "Budgets", summary: "Remove a category's budget from a month on",
+  query: z.object({ month: s.month.optional() }),
+  handler: ({ params, query }) => budgets.deleteBudget(params.category_id, query.month) });
+
+route({ method: "GET", path: "/recurring", tag: "Recurring", summary: "Recurring bills, subscriptions and income with totals",
+  handler: () => recurring.getRecurring() });
+route({ method: "GET", path: "/recurring/upcoming", tag: "Recurring", summary: "Due dates in the coming days",
+  query: z.object({ days: s.int(1, 366).optional() }),
+  handler: async ({ query }) => ({ items: recurring.upcomingFrom(await recurring.listRecurring("active"), query.days ?? 30) }) });
+route({ method: "GET", path: "/recurring/suggestions", tag: "Recurring", summary: "Repeating charges that are not tracked yet",
+  handler: async () => ({ items: await recurring.detectRecurring() }) });
+route({ method: "POST", path: "/recurring", tag: "Recurring", summary: "Track a recurring item", body: s.recurringCreate,
+  handler: ({ body }) => recurring.saveRecurring(null, body) });
+route({ method: "GET", path: "/recurring/{recurring_id}", tag: "Recurring", summary: "One recurring item",
+  handler: ({ params }) => recurring.getRecurringItem(params.recurring_id) });
+route({ method: "PATCH", path: "/recurring/{recurring_id}", tag: "Recurring", summary: "Edit, pause or cancel a recurring item",
+  body: s.recurringPatch, handler: ({ params, body }) => recurring.saveRecurring(params.recurring_id, body) });
+route({ method: "DELETE", path: "/recurring/{recurring_id}", tag: "Recurring", summary: "Stop tracking a recurring item",
+  handler: ({ params }) => recurring.deleteRecurring(params.recurring_id) });
+
+route({ method: "GET", path: "/card-credits", tag: "Card credits", summary: "Card perks with used and remaining amounts",
+  query: z.object({ account_id: s.id.optional() }), handler: ({ query }) => credits.getCardCredits(query.account_id) });
+route({ method: "POST", path: "/card-credits", tag: "Card credits", summary: "Track a card credit", body: s.creditCreate,
+  handler: ({ body }) => credits.saveCardCredit(null, body) });
+route({ method: "GET", path: "/card-credits/{credit_id}", tag: "Card credits", summary: "One card credit",
+  handler: ({ params }) => credits.getCardCredit(params.credit_id) });
+route({ method: "PATCH", path: "/card-credits/{credit_id}", tag: "Card credits", summary: "Edit a card credit or record its use",
+  body: s.creditPatch, handler: ({ params, body }) => credits.saveCardCredit(params.credit_id, body) });
+route({ method: "DELETE", path: "/card-credits/{credit_id}", tag: "Card credits", summary: "Stop tracking a card credit",
+  handler: ({ params }) => credits.deleteCardCredit(params.credit_id) });
+
+/* ---- investments ---- */
+
+route({ method: "GET", path: "/investments", tag: "Investments", summary: "Portfolio value, gains and allocation",
+  query: rangeQuery, handler: ({ query }) => investments.getPortfolio(query.range ?? "6M") });
+route({ method: "GET", path: "/holdings", tag: "Investments", summary: "Latest positions in every account",
+  query: z.object({ account_id: s.id.optional(), asset_class: z.string().max(100).optional() }),
+  handler: async ({ query }) => ({ items: await investments.getHoldings(query) }) });
+route({ method: "GET", path: "/trades", tag: "Investments", summary: "The per-trade ledger", query: s.tradeQuery,
+  handler: ({ query }) => investments.listTrades(query) });
+route({ method: "GET", path: "/cash-flows", tag: "Investments",
+  summary: "Investment deposits, withdrawals, dividends and fees", query: s.cashFlowQuery,
+  handler: ({ query }) => investments.listCashFlows(query) });
+
+/* ---- sync ---- */
+
+const upserts = "Safe to repeat: rows are keyed on the primary key, and every call is logged to ingest_runs.";
+route({ method: "POST", path: "/sync/accounts", tag: "Sync", summary: "Upsert accounts and balances", description: upserts,
+  body: s.syncAccounts, handler: ({ body: { rows, ...o } }) => syncBatch({ ...o, accounts: rows }) });
+route({ method: "POST", path: "/sync/transactions", tag: "Sync", summary: "Upsert bank and card transactions",
+  description: `${upserts} Dates, amounts and status refresh. Categories, names, tags and notes edited in the app stay.`,
+  body: s.syncTransactions, handler: ({ body: { rows, ...o } }) => syncBatch({ ...o, transactions: rows }) });
+route({ method: "POST", path: "/sync/trades", tag: "Sync", summary: "Upsert trades", description: upserts,
+  body: s.syncTrades, handler: ({ body: { rows, ...o } }) => syncBatch({ ...o, trades: rows }) });
+route({ method: "POST", path: "/sync/cash-flows", tag: "Sync", summary: "Upsert investment cash flows", description: upserts,
+  body: s.syncCashFlows, handler: ({ body: { rows, ...o } }) => syncBatch({ ...o, cash_flows: rows }) });
+route({ method: "POST", path: "/sync/positions", tag: "Sync", summary: "Upsert position snapshots", description: upserts,
+  body: s.syncPositions, handler: ({ body: { rows, ...o } }) => syncBatch({ ...o, positions: rows }) });
+route({ method: "POST", path: "/sync/balances", tag: "Sync", summary: "Upsert daily account balances", description: upserts,
+  body: s.syncBalances, handler: ({ body: { rows, ...o } }) => syncBatch({ ...o, balances: rows }) });
+route({ method: "POST", path: "/sync/batch", tag: "Sync", summary: "Upsert several tables in one transaction",
+  description: `${upserts} The batch lands whole or not at all.`, body: s.syncBatchBody, handler: ({ body }) => syncBatch(body) });
+route({ method: "GET", path: "/sync/runs", tag: "Sync", summary: "Sync history, newest first",
+  query: z.object({ limit: s.int(1, 500).optional() }), handler: async ({ query }) => ({ items: await listRuns(query.limit ?? 50) }) });
+
+/* ---- data and settings ---- */
+
+route({ method: "GET", path: "/export/{table}.csv", tag: "Data", csv: true,
+  summary: `Download a table as CSV: ${Object.keys(EXPORTS).join(", ")}`,
+  handler: async ({ params }) => {
+    if (!Object.hasOwn(EXPORTS, params.table)) throw badRequest(`Pick one of ${Object.keys(EXPORTS).join(", ")}`);
+    return exportTable(params.table as ExportTable);
+  } });
+route({ method: "GET", path: "/data", tag: "Data", summary: "Row counts and whether sample data is loaded",
+  handler: () => seed.getDataStatus() });
+route({ method: "POST", path: "/data/clear-sample", tag: "Data", summary: "Remove the sample data and keep everything else",
+  body: none, handler: () => seed.clearSample() });
+route({ method: "POST", path: "/data/reload-sample", tag: "Data", summary: "Replace the sample data with a fresh copy dated today",
+  body: none, handler: () => seed.reloadSample() });
+route({ method: "POST", path: "/data/erase", tag: "Data", summary: "Delete all financial data, real and sample",
+  body: z.object({ confirm: z.string().describe(`Must be "${seed.ERASE_PHRASE}"`) }),
+  handler: ({ body }) => seed.eraseAll(body.confirm) });
+
+const settings = async () => ({
+  timezone: await getSetting<string>("timezone"),
+  share_with_viewers: (await getSetting<boolean>("share_with_viewers")) ?? false,
+  today: await getToday(),
+});
+route({ method: "GET", path: "/settings", tag: "Data", summary: "App settings",
+  handler: async ({ caller }) => ({
+    ...(await settings()),
+    viewer: caller.via === "session" ? caller.name : null,
+    token_configured: Boolean(process.env.FINANCE_API_TOKEN?.trim()),
+  }) });
+route({ method: "PATCH", path: "/settings", tag: "Data", summary: "Change app settings",
+  body: z.object({
+    timezone: z.string().max(60).refine((tz) => {
+      try {
+        return Boolean(new Intl.DateTimeFormat("en", { timeZone: tz }));
+      } catch {
+        return false;
+      }
+    }, "Unknown timezone").optional(),
+    share_with_viewers: z.boolean().optional()
+      .describe("Let other people you gave access to the app see and edit this ledger"),
+  }),
+  handler: async ({ body }) => {
+    for (const [k, v] of Object.entries(body)) if (v !== undefined) await setSetting(k, v);
+    return settings();
+  } });
+
