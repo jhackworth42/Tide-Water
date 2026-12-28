@@ -110,6 +110,31 @@ test("counterfactual replay buys and sells the benchmark at the trade dates", as
   expect(sold.value).toBe(1150);
 });
 
+test("spam tokens stay out of the counterfactual and a held stock with no trades still replays", async () => {
+  const { sanityProblems, exclusionReason } = await import("@/server/securities");
+  expect(exclusionReason({ symbol: "MAX", value: 0, quantity: 1_400_000, close: 12, hasPrice: true, netWorth: 400_000 })).toMatch(/USD value/);
+  await call("POST", "/accounts", { account_id: "wal", account_name: "Wallet", kind: "crypto", balance: 4385 });
+  const saved = await call("POST", "/sync/batch", {
+    source: "test",
+    positions: [
+      { snapshot_key: "max1", snapshot_date: "2026-12-20", account_id: "wal", asset: "MAX", asset_name: "spam", quantity: 1_400_000, price: 0, value_usd: 0 },
+      { snapshot_key: "coin1", snapshot_date: "2026-12-20", account_id: "wal", asset: "COIN", asset_name: "Coinbase", quantity: 44.7, price: 98.1, value_usd: 4385, cost_basis_usd: 4000 },
+    ],
+  });
+  expect(saved.status).toBe(200);
+  const cf = (await call("GET", "/investments/counterfactual?benchmark=SPY")).body;
+  const max = cf.positions.find((s: { symbol: string }) => s.symbol === "MAX");
+  const coin = cf.positions.find((s: { symbol: string }) => s.symbol === "COIN");
+  expect(max).toBeUndefined();
+  expect(cf.portfolio.excluded.some((row: { symbol: string }) => row.symbol === "MAX")).toBe(true);
+  expect(coin.counterfactual_worth).toBeGreaterThan(0);
+  expect(cf.portfolio.counterfactual_worth).toBeLessThanOrEqual(cf.portfolio.actual_worth * 3);
+  const perf = (await call("GET", "/investments/performance?period=2026")).body;
+  expect(sanityProblems({ actual: perf.portfolio.actual_worth, counterfactual: perf.portfolio.counterfactual_worth, months: perf.portfolio.months })).toEqual([]);
+  expect(perf.contributors.some((row: { symbol: string }) => row.symbol === "MAX")).toBe(false);
+  expect(perf.detractors.some((row: { symbol: string }) => row.symbol === "MAX")).toBe(false);
+});
+
 test("transaction spending leaves transfers out", async () => {
   await call("POST", "/accounts", { account_id: "chk2", account_name: "Checking", kind: "cash", balance: 100 });
   const today = (await call("GET", "/settings")).body.today;
