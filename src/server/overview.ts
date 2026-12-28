@@ -23,7 +23,7 @@ export async function getOverview(range: Range) {
     as_of: today,
     net_worth,
     cash_flow,
-    budget: { ...budget, budgeted: budget.budgeted.slice(0, 5) },
+    budget: { ...budget, budgeted: [...budget.budgeted].filter((l) => !l.is_fixed).sort((a, b) => b.progress - a.progress).slice(0, 3) },
     upcoming: upcomingFrom(recurring, 21).filter((u) => u.item_type !== "income").slice(0, 6),
     review,
     investments: {

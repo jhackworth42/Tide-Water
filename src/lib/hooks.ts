@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useSyncExternalStore } from "react";
 import { useApi } from "./api";
 import type { Account } from "@/server/accounts";
@@ -25,7 +25,6 @@ export type DataStatus = {
 /** Reads and writes the page's query string, so filters survive a reload and can be linked to. */
 export function useQuery() {
   const params = useSearchParams();
-  const router = useRouter();
   const path = usePathname();
   const set = useCallback(
     (changes: Record<string, string | null | undefined>) => {
@@ -35,9 +34,10 @@ export function useQuery() {
         else next.delete(k);
       }
       const s = next.toString();
-      router.replace(s ? `${path}?${s}` : path, { scroll: false });
+      // Every page reads its data in the browser, so the server has nothing to add here.
+      window.history.replaceState(null, "", s ? `${path}?${s}` : path);
     },
-    [router, path],
+    [path],
   );
   return [params, set] as const;
 }

@@ -1,0 +1,174 @@
+"use client";
+
+import { Plus } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { CategoryIcon } from "@/components/icons";
+import { AccountSelect, CategoryField } from "@/components/pickers";
+import { Badge, Button, Card, CardHead, cn, DeleteButton, Empty, Field, FormFooter, Input, Loading, Modal, PageHead, Segmented, Select, Stat, Textarea } from "@/components/ui";
+import { qs, send, useApi } from "@/lib/api";
+import { diffDays, formatShort, formatWeekday } from "@/lib/dates";
+import { money, money0 } from "@/lib/format";
+import { groupBy } from "@/lib/group";
+import { useStored, useToday } from "@/lib/hooks";
+import type { getRecurring, RecurringItem, RecurringSuggestion, Upcoming } from "@/server/recurring";
+
+const CADENCE: Record<RecurringItem["cadence"], string> = {
+  weekly: "Weekly", biweekly: "Every 2 weeks", monthly: "Monthly", quarterly: "Quarterly", semiannual: "Twice a year", annual: "Yearly",
+};
+const TYPES: [RecurringItem["item_type"], string][] = [["bill", "Bills"], ["subscription", "Subscriptions"], ["income", "Income"]];
+type Draft = Partial<RecurringItem>;
+
+export default function RecurringPage() {
+  const { data, error, mutate } = useApi<Awaited<ReturnType<typeof getRecurring>>>("/recurring");
+  const { data: upcoming } = useApi<{ items: Upcoming[] }>("/recurring/upcoming?days=30");
+  const { data: found } = useApi<{ items: RecurringSuggestion[] }>("/recurring/suggestions");
+  const [show, setShow] = useStored<"active" | "all">("recurring-shown", "active");
+  const [draft, setDraft] = useState<Draft | null>(null);
+  if (!data) return <Loading error={error} retry={() => mutate()} />;
+  const t = data.totals;
+  const items = data.items.filter((i) => show === "all" || i.status === "active");
+  return (
+    <>
+      <PageHead title="Recurring">
+        <Segmented label="Shown" value={show} onChange={setShow} options={[{ value: "active", label: "Active" }, { value: "all", label: "All" }]} />
+        <Button tone="accent" onClick={() => setDraft({})}><Plus className="size-4" /> Add</Button>
+      </PageHead>
+      <Card>
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <Stat label="Going out each month" value={money0(t.monthly)} />
+          <Stat label="Over a year" value={money0(t.annual)} />
+          <Stat label="Subscriptions a month" value={money0(t.subscriptions_monthly)} hint={<span className="text-muted">{money0(t.subscriptions_annual)} a year</span>} />
+          <Stat label="Income a month" value={money0(t.income_monthly)} tone="good" />
+        </dl>
+      </Card>
+      {found && found.items.length > 0 && (
+        <Card className="mt-4">
+          <CardHead title="Looks recurring" sub="Steady charges you aren't tracking yet" />
+          <ul className="-mb-2">
+            {found.items.slice(0, 5).map((s) => (
+              <li key={`${s.name}|${s.account_id}`} className="flex items-center gap-3 border-t py-2.5 text-sm">
+                <span className="min-w-0 flex-1"><span className="block truncate font-medium">{s.name}</span><span className="text-[13px] text-muted">{CADENCE[s.cadence]}, seen {s.occurrences} times</span></span>
+                <span className="font-medium">{money(s.amount)}</span>
+                <Button size="sm" onClick={() => setDraft(s)}>Track it</Button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-5">
+        <div className="space-y-4 lg:col-span-3">
+          {items.length === 0 && <Card><Empty title="Nothing here yet" action={<Button onClick={() => setDraft({})}>Add a bill</Button>}>Track rent, utilities, subscriptions and paychecks to see what&apos;s coming.</Empty></Card>}
+          {TYPES.map(([type, label]) => {
+            const list = items.filter((i) => i.item_type === type);
+            if (list.length === 0) return null;
+            return (
+              <Card key={type}>
+                <CardHead title={label} action={<span className="text-sm text-muted">{money0(list.filter((i) => i.status === "active").reduce((s, i) => s + i.monthly_amount, 0))} a month</span>} />
+                <ul className="-mb-2">
+                  {list.map((i) => <Item key={i.recurring_id} item={i} onEdit={() => setDraft(i)} />)}
+                </ul>
+              </Card>
+            );
+          })}
+        </div>
+        <Card className="lg:sticky lg:top-6 lg:col-span-2">
+          <CardHead title="Next 30 days" sub={upcoming && <>{money0(upcoming.items.filter((u) => u.item_type !== "income").reduce((s, u) => s + u.amount, 0))} going out</>} />
+          <Timeline items={upcoming?.items ?? []} />
+        </Card>
+      </div>
+      <Modal open={draft !== null} onClose={() => setDraft(null)} title={draft?.recurring_id ? "Edit recurring" : "Track something recurring"}>
+        {draft && <RecurringForm draft={draft} onClose={() => setDraft(null)} />}
+      </Modal>
+    </>
+  );
+}
+
+function Item({ item: i, onEdit }: { item: RecurringItem; onEdit: () => void }) {
+  const changed = i.last_paid_amount !== null && i.previous_amount !== null && i.item_type === "subscription" && i.last_paid_amount > i.previous_amount;
+  return (
+    <li className="border-t">
+      <button type="button" onClick={onEdit} aria-label={`Edit ${i.name}`} className={cn("-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-raised/60", i.status !== "active" && "text-muted")}>
+        <CategoryIcon icon={i.icon} color={i.color} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2 text-sm font-medium">
+            <span className="truncate">{i.name}</span>
+            {i.status !== "active" && <Badge>{i.status === "paused" ? "Paused" : "Canceled"}</Badge>}
+            {changed && <Badge tone="warn">Up from {money(i.previous_amount)}</Badge>}
+          </span>
+          <span className="block truncate text-[13px] text-muted">{[i.status === "active" ? `Next ${formatShort(i.next_due_date)}` : null, i.account_name].filter(Boolean).join(", ")}</span>
+        </span>
+        <span className="text-right text-sm">
+          <span className={cn("block font-medium", i.item_type === "income" && "text-good")}>{i.item_type === "income" && "+"}{money(i.amount)}</span>
+          <span className="block text-[13px] text-muted">{CADENCE[i.cadence]}{i.cadence !== "annual" && `, ${money0(i.annual_amount)}/yr`}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function Timeline({ items }: { items: Upcoming[] }) {
+  const today = useToday();
+  if (!today) return null;
+  if (items.length === 0) return <p className="text-sm text-muted">Nothing due.</p>;
+  return (
+    <ol className="relative space-y-4 before:absolute before:inset-y-2 before:left-[5px] before:w-px before:bg-line">
+      {[...groupBy(items, (u) => u.date)].map(([date, list]) => {
+        const days = diffDays(today, date);
+        return (
+          <li key={date} className="relative pl-6">
+            <span className={cn("absolute left-0 top-1 size-[11px] rounded-full border-2 border-surface bg-muted", days <= 3 && "bg-accent")} />
+            <p className="text-[13px] text-muted">{days === 0 ? "Today" : days === 1 ? "Tomorrow" : formatWeekday(date)}</p>
+            <ul className="mt-1 space-y-1">
+              {list.map((u) => (
+                <li key={u.recurring_id} className="flex justify-between gap-3 text-sm">
+                  <span className="truncate font-medium">{u.name}</span>
+                  <span className={cn("font-medium", u.item_type === "income" && "text-good")}>{u.item_type === "income" && "+"}{money(u.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function RecurringForm({ draft: d, onClose }: { draft: Draft; onClose: () => void }) {
+  const today = useToday();
+  const [form, setForm] = useState({
+    name: d.name ?? "", item_type: d.item_type ?? ("bill" as RecurringItem["item_type"]), amount: d.amount?.toString() ?? "", cadence: d.cadence ?? ("monthly" as RecurringItem["cadence"]),
+    next_due_date: d.next_due_date ?? "", account_id: d.account_id ?? "", category_id: d.category_id ?? null, merchant_match: d.merchant_match ?? "", status: d.status ?? ("active" as RecurringItem["status"]), notes: d.notes ?? "",
+  });
+  const [busy, setBusy] = useState(false);
+  const set = (change: Partial<typeof form>) => setForm({ ...form, ...change });
+  const save = async () => {
+    setBusy(true);
+    const ok = await send(d.recurring_id ? "PATCH" : "POST", d.recurring_id ? `/recurring/${d.recurring_id}` : "/recurring", {
+      ...form, name: form.name.trim(), amount: Number(form.amount), next_due_date: form.next_due_date || today,
+      account_id: form.account_id || null, merchant_match: form.merchant_match.trim() || null, notes: form.notes || null,
+    }, "Saved");
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <Field label="Name"><Input required value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Amount"><Input required inputMode="decimal" value={form.amount} onChange={(e) => set({ amount: e.target.value.replace(/[^\d.]/g, "") })} /></Field>
+        <Field label="Repeats"><Select value={form.cadence} onChange={(e) => set({ cadence: e.target.value as RecurringItem["cadence"] })}>{Object.entries(CADENCE).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+        <Field label="Next due"><Input type="date" value={form.next_due_date || today || ""} onChange={(e) => set({ next_due_date: e.target.value })} /></Field>
+        <Field label="Type"><Select value={form.item_type} onChange={(e) => set({ item_type: e.target.value as RecurringItem["item_type"] })}><option value="bill">Bill</option><option value="subscription">Subscription</option><option value="income">Income</option></Select></Field>
+        <Field label="Account"><AccountSelect none="Any account" value={form.account_id} onChange={(account_id) => set({ account_id })} /></Field>
+        <Field label="Status"><Select value={form.status} onChange={(e) => set({ status: e.target.value as RecurringItem["status"] })}><option value="active">Active</option><option value="paused">Paused</option><option value="canceled">Canceled</option></Select></Field>
+      </div>
+      <div><p className="mb-1 text-[13px] font-medium text-muted">Category</p><CategoryField value={form.category_id} onChange={(category_id) => set({ category_id })} /></div>
+      <Field label="Matches transactions containing" hint="Matching payments are linked, and move the due date along."><Input value={form.merchant_match} placeholder={form.name || "Same as the name"} onChange={(e) => set({ merchant_match: e.target.value })} /></Field>
+      <Field label="Notes"><Textarea className="min-h-16" value={form.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
+      {d.recurring_id && <Link href={`/transactions${qs({ search: form.merchant_match || form.name })}`} className="inline-block text-sm font-medium text-accent hover:underline">See past payments</Link>}
+      <FormFooter onClose={onClose} busy={busy} disabled={!form.name.trim() || form.amount === "" || Number.isNaN(Number(form.amount))}>
+        {d.recurring_id && <DeleteButton label="Stop tracking" onDelete={async () => { onClose(); await send("DELETE", `/recurring/${d.recurring_id}`, undefined, "No longer tracked"); }} />}
+      </FormFooter>
+    </form>
+  );
+}

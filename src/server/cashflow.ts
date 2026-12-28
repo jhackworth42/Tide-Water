@@ -1,4 +1,4 @@
-import { addDays, addMonths, diffDays, monthsBetween, monthStart } from "@/lib/dates";
+import { addDays, addMonths, diffDays, monthEnd, monthsBetween, monthStart } from "@/lib/dates";
 import { sql } from "./db";
 import { getToday, round2 } from "./settings";
 
@@ -51,9 +51,22 @@ export async function monthlyCashFlow(months = 12): Promise<MonthFlow[]> {
   }));
 }
 
-/** Spending by category, next to the same number of days just before. */
+/**
+ * What to compare a period with. A month, whole or so far, goes against the same days of
+ * the month before, since rent and other bills land on fixed dates. Anything else goes
+ * against the same number of days just before it.
+ */
+function periodBefore(from: string, to: string) {
+  if (from === monthStart(from) && to <= monthEnd(from)) {
+    const start = addMonths(from, -1);
+    return { from: start, to: to === monthEnd(from) ? monthEnd(start) : addMonths(to, -1) };
+  }
+  return { from: addDays(from, -(diffDays(from, to) + 1)), to: addDays(from, -1) };
+}
+
+/** Spending by category, next to the period before. */
 export async function spendingByCategory(from: string, to: string, prior?: { from: string; to: string }) {
-  const previous = prior ?? { from: addDays(from, -(diffDays(from, to) + 1)), to: addDays(from, -1) };
+  const previous = prior ?? periodBefore(from, to);
   const rows = await sql<CategorySpend>(
     `select l.category_id, coalesce(c.name, 'Uncategorized') as name, coalesce(c.group_name, 'Other') as group_name,
        coalesce(c.icon, 'circle-help') as icon, coalesce(c.color, '#8b95a7') as color,

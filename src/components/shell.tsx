@@ -127,7 +127,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <span>
               <strong className="font-semibold text-warn">Sample data.</strong> These accounts and transactions are invented.
             </span>
-            <Link href="/settings?tab=data" className="font-medium underline underline-offset-2">Clear it when you're ready</Link>
+            <Link href="/settings?tab=data" className="font-medium underline underline-offset-2">Clear it when you&apos;re ready</Link>
           </div>
         )}
         <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-14 md:pt-8">{children}</main>

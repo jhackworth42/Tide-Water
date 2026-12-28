@@ -13,19 +13,19 @@ import { Amount } from "./transaction";
 import { Button, cn, IconButton } from "./ui";
 
 const COLUMNS = [
-  { key: "date", label: "Date", width: "84px" },
-  { key: "merchant", label: "Name", width: "minmax(170px,1.5fr)" },
-  { key: "category", label: "Category", width: "minmax(150px,1.1fr)" },
-  { key: "account", label: "Account", width: "minmax(130px,1fr)" },
-  { key: null, label: "Tags", width: "minmax(100px,0.8fr)" },
-  { key: null, label: "Notes", width: "minmax(130px,1fr)" },
-  { key: "amount", label: "Amount", width: "104px", right: true },
-  { key: "status", label: "Status", width: "76px" },
-  { key: "reviewed", label: "Reviewed", width: "84px", center: true },
-  { key: "excluded", label: "Excluded", width: "84px", center: true },
+  { key: "date", label: "Date", width: "72px" },
+  { key: "merchant", label: "Name", width: "minmax(150px,1.5fr)" },
+  { key: "category", label: "Category", width: "minmax(140px,1.1fr)" },
+  { key: "account", label: "Account", width: "minmax(120px,1fr)" },
+  { key: null, label: "Tags", width: "minmax(84px,0.8fr)" },
+  { key: null, label: "Notes", width: "minmax(100px,1fr)" },
+  { key: "amount", label: "Amount", width: "98px", right: true },
+  { key: "status", label: "Status", width: "74px" },
+  { key: "reviewed", label: "Reviewed", width: "80px", center: true },
+  { key: "excluded", label: "Excluded", width: "80px", center: true },
 ] as const;
 const TEMPLATE = `36px ${COLUMNS.map((c) => c.width).join(" ")} 36px`;
-const MIN_WIDTH = 1230;
+const MIN_WIDTH = 1080;
 const ROW = 36;
 
 type Sort = { key: string; dir: "asc" | "desc" };
@@ -69,7 +69,7 @@ export function TransactionTable({ items, sort, onSort, onOpen, onEdit, selected
   };
   const text = (t: Transaction, i: number, column: "merchant" | "tags" | "notes", value: string, save: (v: string) => Partial<Transaction> | null) => (
     <input
-      key={value}
+      key={`${column}:${value}`}
       data-cell={`${i}:${column}`}
       aria-label={`${column === "merchant" ? "Name" : column === "tags" ? "Tags" : "Notes"} for ${t.merchant}`}
       defaultValue={value}

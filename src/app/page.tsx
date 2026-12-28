@@ -7,7 +7,7 @@ import { AreaChart, PALETTE, StackBar } from "@/components/charts";
 import { CategoryIcon } from "@/components/icons";
 import { PaceSummary } from "@/components/pace";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
-import { Badge, Card, CardHead, cn, Empty, Loading, PageHead, Segmented } from "@/components/ui";
+import { Badge, Card, CardHead, cn, Empty, Loading, PageHead, Segmented, Stat } from "@/components/ui";
 import { send, useApi } from "@/lib/api";
 import { formatFull, formatMonth, formatShort, formatWeekday, RANGES, type Range } from "@/lib/dates";
 import { money, money0, percent, signed0, signedPercent } from "@/lib/format";
@@ -43,10 +43,13 @@ export default function OverviewPage() {
             <Stat label="Net savings" value={signed0(cash_flow.net)} tone={cash_flow.net < 0 ? "bad" : undefined} />
             <Stat label="Savings rate" value={percent(cash_flow.savings_rate, 0)} tone={(cash_flow.savings_rate ?? 0) < 0 ? "bad" : undefined} />
           </dl>
-          <div className="mt-5 space-y-2.5" aria-hidden>
-            {[["Income", cash_flow.income, "var(--good)"], ["Spending", cash_flow.spending, "var(--accent)"]].map(([label, v, color]) => (
-              <div key={label as string} className="h-3 rounded-full bg-raised">
-                <div className="h-full rounded-full" style={{ background: color as string, width: `${(Math.max(0, v as number) / Math.max(cash_flow.income, cash_flow.spending, 1)) * 100}%` }} />
+          <div className="mt-5 space-y-2.5 text-[13px] text-muted" aria-hidden>
+            {([["Income", cash_flow.income, "var(--good)"], ["Spending", cash_flow.spending, "var(--accent)"]] as const).map(([label, v, color]) => (
+              <div key={label} className="flex items-center gap-3">
+                <span className="w-14">{label}</span>
+                <div className="h-3 flex-1 rounded-full bg-raised">
+                  <div className="h-full rounded-full" style={{ background: color, width: `${(Math.max(0, v) / Math.max(cash_flow.income, cash_flow.spending, 1)) * 100}%` }} />
+                </div>
               </div>
             ))}
           </div>
@@ -137,17 +140,6 @@ function Legend({ slices }: { slices: { key: string; label: string; value: numbe
   );
 }
 
-function Stat({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: "good" | "bad" }) {
-  return (
-    <div>
-      <dt className="text-[13px] text-muted">{label}</dt>
-      <dd className={cn("text-xl font-semibold tracking-tight", tone === "good" && "text-good", tone === "bad" && "text-bad")}>
-        {value} {hint && <span className="text-sm font-medium">{hint}</span>}
-      </dd>
-    </div>
-  );
-}
-
 function NetWorthCard({ data, range, onRange }: { data: Overview["net_worth"]; range: Range; onRange: (r: Range) => void }) {
   const [at, setAt] = useState<number | null>(null);
   const first = data.points[0];
@@ -206,10 +198,23 @@ function BudgetCard({ budget }: { budget: Overview["budget"] }) {
   return (
     <Card className="lg:col-span-3">
       <CardHead title="Budget" sub={formatMonth(`${budget.month}-01`)} action={<More href="/budgets">Details</More>} />
-      {budget.budgeted.length === 0 ? (
+      {budget.total_budget === 0 && budget.budgeted.length === 0 ? (
         <Empty title="No budget yet" action={<Link href="/budgets" className="text-sm font-medium text-accent hover:underline">Set one up</Link>}>Give your main categories a monthly amount to see your pace.</Empty>
       ) : (
-        <PaceSummary budget={budget} />
+        <>
+          <PaceSummary budget={budget} />
+          {budget.budgeted.length > 0 && (
+            <ul className="mt-4 space-y-2 border-t pt-4 text-sm">
+              {budget.budgeted.map((l) => (
+                <li key={l.category_id} className="flex items-center gap-3">
+                  <CategoryIcon icon={l.icon} color={l.color} size="sm" />
+                  <span className="min-w-0 flex-1 truncate">{l.name}</span>
+                  <span className={l.remaining < 0 ? "text-bad" : "text-muted"}>{money0(Math.abs(l.remaining))} {l.remaining < 0 ? "over" : "left"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </Card>
   );

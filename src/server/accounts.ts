@@ -24,6 +24,7 @@ export type Account = {
   balance_source: string | null;
   /** Contribution to net worth: negative for liabilities. */
   net_value: number;
+  /** Effect on net worth over 30 days: paying down a loan is positive. */
   change_30d: number;
   credit_limit: number | null;
   utilization: number | null;

@@ -17,8 +17,11 @@ function useWidth() {
   return [ref, width] as const;
 }
 
-/** Three or four round numbers covering the data. */
-function ticks(min: number, max: number, count = 3): number[] {
+/** Room on the right for the axis labels, so no line or bar runs under them. */
+const GUTTER = 46;
+
+/** A handful of round numbers covering the data. */
+function ticks(min: number, max: number, count = 4): number[] {
   if (min === max) return [min];
   const rough = (max - min) / count;
   const power = 10 ** Math.floor(Math.log10(rough));
@@ -43,7 +46,8 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
   const [min, max] = [lo - pad, hi + pad];
   const top = 8;
   const bottom = height - 24;
-  const x = (i: number) => (points.length < 2 ? width / 2 : (i / (points.length - 1)) * width);
+  const plot = Math.max(0, width - GUTTER);
+  const x = (i: number) => (points.length < 2 ? plot / 2 : (i / (points.length - 1)) * plot);
   const y = (v: number) => bottom - ((v - min) / (max - min)) * (bottom - top);
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join("");
 
@@ -52,7 +56,7 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
     onHover?.(i);
   };
   const move = (clientX: number, box: DOMRect) =>
-    hover(Math.max(0, Math.min(points.length - 1, Math.round(((clientX - box.left) / box.width) * (points.length - 1)))));
+    hover(Math.max(0, Math.min(points.length - 1, Math.round(((clientX - box.left) / plot) * (points.length - 1)))));
   const labels = width > 0 ? Array.from({ length: Math.min(points.length, width < 420 ? 3 : 5) }, (_, i, a = Math.min(points.length, width < 420 ? 3 : 5)) => Math.round((i / Math.max(1, a - 1)) * (points.length - 1))) : [];
   const shown = at === null ? null : points[Math.min(at, points.length - 1)];
 
@@ -85,8 +89,8 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
           </defs>
           {ticks(min, max).map((t) => (
             <g key={t}>
-              <line x1={0} x2={width} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeDasharray="2 4" />
-              <text x={width - 2} y={y(t) - 4} textAnchor="end" fontSize={11} fill="var(--muted)">{moneyCompact(t)}</text>
+              <line x1={0} x2={plot} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeDasharray="2 4" />
+              <text x={width} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">{moneyCompact(t)}</text>
             </g>
           ))}
           <path d={`${line}L${x(points.length - 1)},${bottom}L${x(0)},${bottom}Z`} fill={`url(#${id})`} />
@@ -120,7 +124,8 @@ export function BarChart({ bars, height = 220, describe, selected, onSelect, for
   const min = Math.min(0, ...all) * 1.08;
   const bottom = height - 24;
   const y = (v: number) => bottom - ((v - min) / (max - min)) * (bottom - 8);
-  const slot = width / Math.max(1, bars.length);
+  const plot = Math.max(0, width - GUTTER);
+  const slot = plot / Math.max(1, bars.length);
   const count = bars[0]?.values.length ?? 1;
   const w = Math.max(3, Math.min(20, (slot * 0.66) / count - 2));
   const every = Math.ceil(38 / Math.max(1, slot));
@@ -130,8 +135,8 @@ export function BarChart({ bars, height = 220, describe, selected, onSelect, for
         <svg width={width} height={height} role="group" aria-label={describe} className="block">
           {ticks(min, max).map((t) => (
             <g key={t}>
-              <line x1={0} x2={width} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeDasharray={t === 0 ? undefined : "2 4"} />
-              {t !== 0 && <text x={width - 2} y={y(t) - 4} textAnchor="end" fontSize={11} fill="var(--muted)">{format(t)}</text>}
+              <line x1={0} x2={plot} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeDasharray={t === 0 ? undefined : "2 4"} />
+              {t !== 0 && <text x={width} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">{format(t)}</text>}
             </g>
           ))}
           {bars.map((b, i) => {

@@ -4,7 +4,7 @@ import { Check, Clock, EyeOff, Repeat, Split as SplitIcon, Trash2 } from "lucide
 import Link from "next/link";
 import { useState } from "react";
 import { qs, send, useApi } from "@/lib/api";
-import { formatFull } from "@/lib/dates";
+import { formatFull, formatShort } from "@/lib/dates";
 import { money, signed } from "@/lib/format";
 import { useCategories, useToday } from "@/lib/hooks";
 import type { Transaction } from "@/server/transactions";
@@ -20,7 +20,7 @@ export function Amount({ value, className }: { value: number; className?: string
   return <span className={cn("whitespace-nowrap", value > 0 && "text-good", className)}>{value > 0 ? signed(value) : money(-value)}</span>;
 }
 
-export function TransactionRow({ t, onOpen, showAccount = true }: { t: Transaction; onOpen: (id: string) => void; showAccount?: boolean }) {
+export function TransactionRow({ t, onOpen, showAccount = true, showDate }: { t: Transaction; onOpen: (id: string) => void; showAccount?: boolean; showDate?: boolean }) {
   const category = useCategories().find((c) => c.category_id === t.category_id);
   return (
     <li className="flex items-center gap-3 border-b px-4 py-2.5 last:border-0 hover:bg-raised/50">
@@ -34,6 +34,7 @@ export function TransactionRow({ t, onOpen, showAccount = true }: { t: Transacti
           <span className={cn("block truncate text-sm font-medium", t.excluded && "text-muted")}>{t.merchant}</span>
           <span className="mt-0.5 flex items-center gap-1.5 truncate text-[13px] text-muted">
             <span className="truncate">
+              {showDate && `${formatShort(t.txn_date)}, `}
               {t.splits.length > 0 ? `Split ${t.splits.length} ways` : (t.category_name ?? "Uncategorized")}
               {showAccount && t.account_name && `, ${t.account_name}`}
             </span>

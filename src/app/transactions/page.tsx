@@ -18,14 +18,13 @@ import type { Transaction } from "@/server/transactions";
 
 type Page = { items: Transaction[]; total: number; money_in: number; money_out: number };
 const FILTERS = ["search", "account_id", "category_id", "from", "to", "min_amount", "max_amount", "status", "recurring", "reviewed", "excluded", "tag", "kind"];
-const PAGE = 500;
 
 /** Loads several pages as one list under a single key, so edits refresh all of it together. */
 async function loadPages(key: string): Promise<Page> {
-  const [, pages, query] = key.match(/^pages:(\d+):(.*)$/)!;
+  const [, pages, size, query] = key.match(/^pages:(\d+):(\d+):(.*)$/)!;
   const parts = await Promise.all(
     Array.from({ length: Number(pages) }, async (_, i) => {
-      const res = await fetch(`/api/v1/transactions?${query}&limit=${PAGE}&offset=${i * PAGE}`);
+      const res = await fetch(`/api/v1/transactions?${query}&limit=${size}&offset=${i * Number(size)}`);
       const body = await res.json();
       if (!res.ok) throw new Error(body.error.message);
       return body as Page;
@@ -50,7 +49,7 @@ export default function TransactionsPage() {
     setPages(1);
     setSelected(new Set());
   }
-  const { data, error, mutate } = useSWR<Page, RequestError>(`pages:${pages}:${query}`, loadPages, { keepPreviousData: true });
+  const { data, error, mutate } = useSWR<Page, RequestError>(`pages:${pages}:${view === "table" ? 1000 : 100}:${query}`, loadPages, { keepPreviousData: true });
   const filtered = FILTERS.some((k) => params.get(k));
   const reviewing = params.get("reviewed") === "false";
 
