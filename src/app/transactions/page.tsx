@@ -57,7 +57,18 @@ export default function TransactionsPage() {
     if (data) void mutate({ ...data, items: data.items.map((t) => (t.transaction_id === id ? { ...t, ...changes } : t)) }, { revalidate: false });
     return patchTransaction(id, changes);
   };
-  const open = (id: string | null) => setQuery({ open: id });
+  const linked = params.get("open");
+  const [seen, setSeen] = useState(linked);
+  const [shown, setShown] = useState(linked);
+  if (linked !== seen) {
+    setSeen(linked);
+    setShown(linked);
+  }
+  // The address bar updates a moment later, so the dialog doesn't wait for it.
+  const open = (id: string | null) => {
+    setShown(id);
+    setQuery({ open: id });
+  };
 
   return (
     <>
@@ -102,7 +113,7 @@ export default function TransactionsPage() {
         </div>
       )}
       <BulkBar ids={[...selected]} onDone={() => setSelected(new Set())} />
-      <TransactionModal id={params.get("open")} onClose={() => open(null)} />
+      <TransactionModal id={shown} onClose={() => open(null)} />
       <NewTransactionModal open={adding} onClose={() => setAdding(false)} />
     </>
   );
