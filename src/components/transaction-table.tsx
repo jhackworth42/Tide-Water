@@ -15,11 +15,11 @@ import { Button, cn, IconButton } from "./ui";
 const COLUMNS = [
   { key: "date", label: "Date", width: "72px" },
   { key: "merchant", label: "Name", width: "minmax(150px,1.5fr)" },
+  { key: "amount", label: "Amount", width: "98px", right: true },
   { key: "category", label: "Category", width: "minmax(140px,1.1fr)" },
   { key: "account", label: "Account", width: "minmax(120px,1fr)" },
   { key: null, label: "Tags", width: "minmax(84px,0.8fr)" },
   { key: null, label: "Notes", width: "minmax(100px,1fr)" },
-  { key: "amount", label: "Amount", width: "98px", right: true },
   { key: "status", label: "Status", width: "74px" },
   { key: "reviewed", label: "Reviewed", width: "80px", center: true },
   { key: "excluded", label: "Excluded", width: "80px", center: true },
@@ -135,6 +135,7 @@ export function TransactionTable({ items, sort, onSort, onOpen, onEdit, selected
                 </span>
                 <span className="px-2 text-muted" title={t.txn_date}>{formatShort(t.txn_date)}</span>
                 {text(t, i, "merchant", t.merchant, (v) => (v ? { merchant: v } : null))}
+                <Amount value={t.amount} className={cn("px-2 text-right font-medium", t.excluded && "line-through")} />
                 {t.splits.length > 0 ? (
                   <button type="button" onClick={() => onOpen(t.transaction_id)} className="h-full truncate rounded px-2 text-left hover:bg-raised">Split {t.splits.length} ways</button>
                 ) : (
@@ -148,7 +149,6 @@ export function TransactionTable({ items, sort, onSort, onOpen, onEdit, selected
                 <span className="truncate px-2 text-muted" title={t.institution ?? undefined}>{t.account_name ?? t.account_id}</span>
                 {text(t, i, "tags", t.tags.join(", "), (v) => ({ tags: [...new Set(v.split(",").map((x) => x.trim()).filter(Boolean))] }))}
                 {text(t, i, "notes", t.notes ?? "", (v) => ({ notes: v || null }))}
-                <Amount value={t.amount} className={cn("px-2 text-right font-medium", t.excluded && "line-through")} />
                 <span className={cn("px-2", t.status === "pending" ? "text-warn" : "text-muted")}>{t.status === "pending" ? "Pending" : "Posted"}</span>
                 <span className="flex justify-center"><input type="checkbox" aria-label={`Reviewed: ${t.merchant}`} checked={t.reviewed} onChange={() => onEdit(t.transaction_id, { reviewed: !t.reviewed })} className="size-4 accent-(--accent)" /></span>
                 <span className="flex justify-center"><input type="checkbox" aria-label={`Exclude from budget: ${t.merchant}`} checked={t.excluded} onChange={() => onEdit(t.transaction_id, { excluded: !t.excluded })} className="size-4 accent-(--accent)" /></span>
