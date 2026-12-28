@@ -27,6 +27,8 @@ export type Transaction = {
   recurring_id: string | null;
   source: string;
   splits: Split[];
+  /** expense, income, or transfer. Transfers stay out of spending totals. */
+  category_kind: "expense" | "income" | "transfer";
 };
 
 export type TransactionFilter = {
@@ -67,6 +69,7 @@ const FROM = `from transactions t
 const COLUMNS = `t.transaction_id, t.account_id, coalesce(p.nickname, a.account_name) as account_name, a.institution,
   a.last4, t.txn_date, t.merchant, t.merchant_raw, t.amount, t.currency, t.status, t.category_id,
   c.name as category_name, t.category_source, t.tags, t.notes, t.reviewed, t.excluded, t.recurring_id, t.source,
+  coalesce(c.kind, case when t.amount < 0 then 'expense' else 'income' end) as category_kind,
   coalesce((select json_agg(json_build_object('split_id', s.split_id, 'category_id', s.category_id,
     'amount', s.amount, 'notes', s.notes) order by s.position)
     from transaction_splits s where s.transaction_id = t.transaction_id), '[]'::json) as splits`;
@@ -136,9 +139,13 @@ export async function listTransactions(f: TransactionFilter = {}) {
   const offset = f.offset ?? 0;
   const [items, [stats]] = await Promise.all([
     sql<Transaction>(`select ${COLUMNS} ${FROM} ${w.clause} ${orderBy(f.sort)} limit ${limit} offset ${offset}`, w.params),
-    sql<{ total: number; money_in: number; money_out: number }>(
+    sql<{ total: number; money_in: number; money_out: number; spending_out: number }>(
       `select count(*) as total, coalesce(sum(t.amount) filter (where t.amount > 0), 0) as money_in,
-         coalesce(-sum(t.amount) filter (where t.amount < 0), 0) as money_out ${FROM} ${w.clause}`,
+         coalesce(-sum(t.amount) filter (where t.amount < 0), 0) as money_out,
+         coalesce((select -sum(l.amount) from transaction_lines l
+           where l.transaction_id in (select t.transaction_id ${FROM} ${w.clause})
+             and l.line_kind = 'expense' and not l.excluded), 0) as spending_out
+         ${FROM} ${w.clause}`,
       w.params,
     ),
   ]);

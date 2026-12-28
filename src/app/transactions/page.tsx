@@ -16,7 +16,7 @@ import { groupBy } from "@/lib/group";
 import { useAccounts, useCategories, useQuery, useStored, useTags, useToday } from "@/lib/hooks";
 import type { Transaction } from "@/server/transactions";
 
-type Page = { items: Transaction[]; total: number; money_in: number; money_out: number };
+type Page = { items: Transaction[]; total: number; money_in: number; money_out: number; spending_out: number };
 const FILTERS = ["search", "account_id", "category_id", "from", "to", "min_amount", "max_amount", "status", "recurring", "reviewed", "excluded", "tag", "kind"];
 
 /** Loads several pages as one list under a single key, so edits refresh all of it together. */
@@ -49,7 +49,7 @@ export default function TransactionsPage() {
     setPages(1);
     setSelected(new Set());
   }
-  const { data, error, mutate } = useSWR<Page, RequestError>(`pages:${pages}:${view === "table" ? 1000 : 100}:${query}`, loadPages, { keepPreviousData: true });
+  const { data, error, mutate } = useSWR<Page, RequestError>(`pages:${pages}:${view === "table" ? 250 : 100}:${query}`, loadPages, { keepPreviousData: true });
   const filtered = FILTERS.some((k) => params.get(k));
   const reviewing = params.get("reviewed") === "false";
 
@@ -72,7 +72,7 @@ export default function TransactionsPage() {
 
   return (
     <>
-      <PageHead title="Transactions" sub={data && `${data.total.toLocaleString()} ${filtered ? "matching" : "in all"}: ${money0(data.money_in)} in, ${money0(data.money_out)} out`}>
+      <PageHead title="Transactions" sub={data && `${data.total.toLocaleString()} ${filtered ? "matching" : "in all"}: ${money0(data.money_in)} in, ${money0(data.spending_out ?? data.money_out)} spent, transfers left out`}>
         <Segmented
           label="View"
           value={view}
@@ -124,7 +124,7 @@ function DailyList({ items, onOpen }: { items: Transaction[]; onOpen: (id: strin
   return (
     <div className="space-y-5">
       {days.map(([date, list]) => {
-        const spent = -list.filter((t) => t.amount < 0 && !t.excluded).reduce((s, t) => s + t.amount, 0);
+        const spent = -list.filter((t) => t.amount < 0 && !t.excluded && t.category_kind !== "transfer").reduce((s, t) => s + t.amount, 0);
         return (
           <section key={date} aria-label={formatWeekday(date)}>
             <div className="mb-1.5 flex justify-between px-1 text-[13px] text-muted">
@@ -157,6 +157,14 @@ function Filters({ params, setQuery, filtered, reviewing }: {
         className={cn("h-8 rounded-lg border bg-surface px-2.5 text-[13px] font-medium text-muted hover:text-text", reviewing && "border-accent bg-accent/12 text-text")}
       >
         Needs review
+      </button>
+      <button
+        type="button"
+        aria-pressed={params.get("kind") === "expense"}
+        onClick={() => setQuery({ kind: params.get("kind") === "expense" ? null : "expense" })}
+        className={cn("h-8 rounded-lg border bg-surface px-2.5 text-[13px] font-medium text-muted hover:text-text", params.get("kind") === "expense" && "border-accent bg-accent/12 text-text")}
+      >
+        Spending
       </button>
       <button
         type="button"

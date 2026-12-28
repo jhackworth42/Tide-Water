@@ -33,13 +33,15 @@ function ticks(min: number, max: number, count = 4): number[] {
 
 export type Point = { label: string; value: number };
 
-export function AreaChart({ points, height = 220, onHover, describe, color = "var(--accent)", compare, guide, format = moneyCompact }: {
+export function AreaChart({ points, height = 220, onHover, describe, color = "var(--accent)", compare, guide, format = moneyCompact, markers }: {
   points: Point[]; height?: number; onHover?: (index: number | null) => void; describe: string; color?: string;
   /** A second line on the same scale, such as a benchmark. */
   compare?: Point[];
   /** A dashed reference, such as an even spending pace. */
   guide?: Point[];
   format?: (n: number) => string;
+  /** Buy and sell marks on the price line. */
+  markers?: { index: number; side: "buy" | "sell" }[];
 }) {
   const [ref, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
@@ -104,6 +106,11 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
           <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           {guide && guide.length > 1 && <path d={pathOf(guide)} fill="none" stroke="var(--muted)" strokeWidth={1.5} strokeDasharray="4 4" />}
           {compare && compare.length > 1 && <path d={pathOf(compare)} fill="none" stroke="var(--warn)" strokeWidth={1.75} strokeLinejoin="round" />}
+          {markers?.map((m, n) => {
+            const i = Math.max(0, Math.min(points.length - 1, m.index));
+            const buy = m.side === "buy";
+            return <circle key={n} cx={x(i)} cy={y(points[i].value)} r={4.5} fill={buy ? "var(--accent)" : "var(--good)"} stroke="var(--surface)" strokeWidth={1.5}><title>{buy ? "Buy" : "Sell"}</title></circle>;
+          })}
           {labels.map((i, n) => (
             <text key={n} x={x(i)} y={height - 6} fontSize={11} fill="var(--muted)" textAnchor={n === 0 ? "start" : n === labels.length - 1 ? "end" : "middle"}>
               {points[i].label}

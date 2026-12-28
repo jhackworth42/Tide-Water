@@ -12,6 +12,7 @@ import { exportTable, exportTransactions, EXPORTS, type ExportTable } from "../e
 import { getInsights } from "../insights";
 import * as goals from "../goals";
 import * as investments from "../investments";
+import * as securities from "../securities";
 import { getNetWorth } from "../networth";
 import { getOverview } from "../overview";
 import * as recurring from "../recurring";
@@ -223,8 +224,29 @@ route({ method: "DELETE", path: "/card-credits/{credit_id}", tag: "Card credits"
 /* ---- investments ---- */
 
 route({ method: "GET", path: "/investments", tag: "Investments", summary: "Portfolio value, gains and allocation",
-  query: z.object({ range: s.range.optional(), account_id: s.id.optional(), benchmark: z.enum(["VOO", "VTI", "VXUS", "BND", "EEM", "QQQ", "VNQ", "EFA", "BTC", "ETH"]).optional() }),
+  query: z.object({ range: s.range.optional(), account_id: s.id.optional(), benchmark: z.enum(["SPY", "VOO", "VTI", "VXUS", "BND", "EEM", "QQQ", "VNQ", "EFA", "BTC", "ETH"]).optional() }),
   handler: ({ query }) => investments.getPortfolio(query.range ?? "6M", { account_id: query.account_id, benchmark: query.benchmark }) });
+route({ method: "GET", path: "/investments/securities", tag: "Investments", summary: "Positions consolidated across accounts",
+  query: z.object({ account_id: s.id.optional() }),
+  handler: ({ query }) => securities.listSecurities(query.account_id) });
+route({ method: "GET", path: "/investments/lots", tag: "Investments", summary: "Buy and sell lots across securities",
+  query: z.object({ account_id: s.id.optional(), side: z.enum(["buy", "sell"]).optional(), search: z.string().max(200).optional() }),
+  handler: ({ query }) => securities.listLots(undefined, query) });
+route({ method: "GET", path: "/investments/securities/{symbol}", tag: "Investments", summary: "One security: position, lots, prices and benchmark counterfactual",
+  query: z.object({ period: z.enum(securities.PERIODS).optional(), benchmark: z.enum(securities.COMPARE).optional() }),
+  handler: ({ params, query }) => securities.getSecurity(params.symbol, query.period ?? "2026", query.benchmark ?? "SPY") });
+route({ method: "GET", path: "/investments/securities/{symbol}/lots", tag: "Investments", summary: "Buy and sell history for one security",
+  query: z.object({ account_id: s.id.optional(), side: z.enum(["buy", "sell"]).optional() }),
+  handler: ({ params, query }) => securities.listLots(params.symbol, query) });
+route({ method: "GET", path: "/investments/performance", tag: "Investments",
+  summary: "2026 returns, contributors, benchmark attribution and the S&P counterfactual",
+  description: "Defaults to calendar 2026 and SPY. Positions with no trade history use their opening value as a starting buy. That opening value is labeled and is not written as a trade.",
+  query: z.object({
+    period: z.enum(securities.PERIODS).optional(),
+    account_id: s.id.optional(),
+    benchmark: z.enum(securities.COMPARE).optional(),
+  }),
+  handler: ({ query }) => securities.getPerformance(query.period ?? "2026", query.account_id, query.benchmark ?? "SPY") });
 route({ method: "GET", path: "/goals", tag: "Goals", summary: "Savings goals and progress", handler: () => goals.listGoals() });
 route({ method: "POST", path: "/goals", tag: "Goals", summary: "Create a savings goal",
   body: z.object({

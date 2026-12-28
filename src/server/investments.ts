@@ -3,7 +3,8 @@ import { listAccounts } from "./accounts";
 import { BENCHMARKS, benchmarkCloses, indexTo, type BenchmarkId } from "./benchmarks";
 import { sql } from "./db";
 import { balanceSeries } from "./networth";
-import { round2 } from "./settings";
+import { sectorFor } from "./sectors";
+import { getToday, round2 } from "./settings";
 
 async function accountPoints(accountId: string, dates: string[]) {
   const rows = await sql<{ balance_date: string; balance: number }>(
@@ -35,13 +36,16 @@ export type Holding = {
   /** Change in value since the previous snapshot of the same account. */
   change: number | null;
   weight: number;
+  /** Share of the portfolio balance, including money that has no holding row. */
+  portfolio_weight: number;
+  sector: string;
 };
 
 const CRYPTO = new Set(["BTC", "ETH", "SOL", "USDC", "USDT", "DOGE", "ADA", "AVAX", "MATIC", "LINK", "DOT", "XRP", "LTC"]);
 
 /** Every position in each account's most recent snapshot. */
 export async function getHoldings(filter: { account_id?: string; asset_class?: string } = {}): Promise<Holding[]> {
-  type Row = Omit<Holding, "asset_class" | "gain" | "gain_pct" | "change" | "weight"> & {
+  type Row = Omit<Holding, "asset_class" | "gain" | "gain_pct" | "change" | "weight" | "portfolio_weight" | "sector"> & {
     asset_class: string | null; prev_value: number | null;
   };
   const rows = await sql<Row>(
@@ -75,7 +79,111 @@ export async function getHoldings(filter: { account_id?: string; asset_class?: s
     }))
     .filter((h) => !filter.asset_class || h.asset_class.toLowerCase() === filter.asset_class.toLowerCase());
   const total = shaped.reduce((s, h) => s + h.value, 0);
-  return shaped.map((h) => ({ ...h, weight: total > 0 ? h.value / total : 0 }));
+  const accounts = await listAccounts();
+  const portfolio = accounts
+    .filter((a) => (a.kind === "investment" || a.kind === "crypto") && (!filter.account_id || a.account_id === filter.account_id))
+    .reduce((s, a) => s + a.balance, 0);
+  const base = portfolio > 0 ? portfolio : total;
+  return shaped.map((h) => ({
+    ...h,
+    weight: total > 0 ? h.value / total : 0,
+    portfolio_weight: base > 0 ? h.value / base : 0,
+    sector: sectorFor(h.asset, h.asset_class),
+  }));
+}
+
+export type AccountCoverage = {
+  account_id: string;
+  name: string;
+  institution: string | null;
+  balance: number;
+  holdings_value: number;
+  unallocated: number;
+  coverage: "full" | "partial" | "balance_only" | "empty";
+  positions: number;
+};
+
+/** How much of each investment account's balance is explained by its latest holdings. */
+export async function accountCoverage(accountId?: string): Promise<AccountCoverage[]> {
+  const [accounts, holdings] = await Promise.all([
+    listAccounts(),
+    getHoldings(accountId ? { account_id: accountId } : {}),
+  ]);
+  return accounts
+    .filter((a) => (a.kind === "investment" || a.kind === "crypto") && (!accountId || a.account_id === accountId))
+    .map((a) => {
+      const rows = holdings.filter((h) => h.account_id === a.account_id);
+      const holdings_value = round2(rows.reduce((s, h) => s + h.value, 0));
+      const unallocated = round2(a.balance - holdings_value);
+      const coverage = a.balance === 0 && rows.length === 0 ? "empty" as const
+        : rows.length === 0 ? "balance_only" as const
+        : Math.abs(unallocated) > 1 ? "partial" as const
+        : "full" as const;
+      return {
+        account_id: a.account_id, name: a.name, institution: a.institution, balance: a.balance,
+        holdings_value, unallocated, coverage, positions: rows.length,
+      };
+    })
+    .sort((a, b) => b.balance - a.balance);
+}
+
+function remainderSlices(accounts: AccountCoverage[]) {
+  return accounts.flatMap((a) => {
+    if (a.coverage === "balance_only" && a.balance > 1) {
+      return [{ key: `balance:${a.account_id}`, label: `${a.name} · balance only`, value: a.balance }];
+    }
+    if (a.coverage === "partial" && a.unallocated > 1) {
+      return [{ key: `unallocated:${a.account_id}`, label: `${a.name} · unallocated`, value: a.unallocated }];
+    }
+    return [];
+  });
+}
+
+/** Realized gain from recorded buys and sells, first in first out. Unmatched sells are left out. */
+export async function realizedGain(accountId?: string) {
+  const rows = await sql<{ account_id: string | null; asset: string | null; side: string | null; quantity: number | null; notional_usd: number | null; fee: number | null; trade_date: string | null }>(
+    `select account_id, asset, side, quantity, notional_usd, fee, trade_date from trades
+     where not coalesce(is_cash_sweep, false) and ($1::varchar is null or account_id = $1)
+     order by trade_date nulls last, trade_ts_utc nulls last, trade_key`,
+    [accountId ?? null],
+  );
+  const lots = new Map<string, { qty: number; cost: number }[]>();
+  let realized = 0;
+  let matched = 0;
+  let unmatched = 0;
+  for (const t of rows) {
+    const qty = Math.abs(t.quantity ?? 0);
+    const notional = Math.abs(t.notional_usd ?? 0);
+    if (!t.asset || qty === 0) continue;
+    const key = `${t.account_id ?? ""}|${t.asset}`;
+    const book = lots.get(key) ?? [];
+    if (/^buy/i.test(t.side ?? "")) {
+      book.push({ qty, cost: notional + Math.abs(t.fee ?? 0) });
+      lots.set(key, book);
+      continue;
+    }
+    if (!/^sell/i.test(t.side ?? "")) continue;
+    let left = qty;
+    let cost = 0;
+    while (left > 1e-8 && book.length) {
+      const lot = book[0];
+      const take = Math.min(left, lot.qty);
+      const portion = take / lot.qty;
+      cost += lot.cost * portion;
+      lot.qty -= take;
+      lot.cost -= lot.cost * portion;
+      left -= take;
+      if (lot.qty <= 1e-8) book.shift();
+    }
+    lots.set(key, book);
+    const filled = qty - left;
+    if (filled > 1e-8) {
+      realized += notional * (filled / qty) - cost;
+      matched += 1;
+    }
+    if (left > 1e-6) unmatched += 1;
+  }
+  return { realized: round2(realized), matched_sells: matched, unmatched_sells: unmatched };
 }
 
 const CLASS_NAMES: Record<string, string> = {
@@ -124,9 +232,16 @@ export async function getPortfolio(range: Range = "6M", opts: { account_id?: str
   const first = points[0] ?? { date: today, net: 0 };
   const last = points[points.length - 1] ?? first;
   const change = round2(last.net - first.net);
-  // Money an account holds beyond its listed positions, such as unswept cash.
-  const rest = round2(total - held);
-  const other = rest > 1 ? [{ key: "Not itemized", label: "Not itemized", value: rest }] : [];
+  const coverage = await accountCoverage(opts.account_id);
+  const remainder = remainderSlices(coverage);
+  // If holdings and balances disagree in a way the per-account remainder does not explain,
+  // keep one portfolio-level slice so the class chart still adds up to the balance total.
+  const explained = round2(held + remainder.reduce((s, r) => s + r.value, 0));
+  const gap = round2(total - explained);
+  const other = [
+    ...remainder,
+    ...(Math.abs(gap) > 1 ? [{ key: "Not itemized", label: gap > 0 ? "Not itemized" : "Holdings above balance", value: Math.abs(gap) }] : []),
+  ];
   const seriesPoints = points.map((p) => ({ date: p.date, value: p.net }));
   const bench = BENCHMARKS.find((b) => b.id === opts.benchmark);
   const closes = bench && seriesPoints.length ? await benchmarkCloses(bench.id as BenchmarkId, seriesPoints[0].date, today) : [];
@@ -136,22 +251,44 @@ export async function getPortfolio(range: Range = "6M", opts: { account_id?: str
     .sort((a, b) => Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0))
     .slice(0, 6)
     .map((h) => ({ asset: h.asset, asset_name: h.asset_name, change: h.change, value: h.value, account_name: h.account_name }));
+  const previous = points.length > 1 ? points[points.length - 2] : null;
+  const dayChange = previous ? round2(last.net - previous.net) : null;
+  const [realized, income, recent] = await Promise.all([
+    realizedGain(opts.account_id),
+    incomeSummary(opts.account_id),
+    listTrades({ account_id: opts.account_id, limit: 8 }),
+  ]);
+  const portfolioTotal = total > 0 ? total : held;
   return {
     as_of: today,
     range,
     total_value: total,
+    holdings_value: round2(held),
+    unallocated: round2(coverage.reduce((s, a) => s + Math.max(0, a.unallocated), 0)),
     cost_basis: cost,
     unrealized_gain: gain,
     unrealized_gain_pct: cost > 0 ? gain / cost : null,
+    realized_gain: realized.realized,
+    realized_matched_sells: realized.matched_sells,
+    realized_unmatched_sells: realized.unmatched_sells,
+    day_change: dayChange,
+    day_change_pct: previous && previous.net > 0 && dayChange !== null ? dayChange / previous.net : null,
+    income_ytd: income.ytd,
+    income_total: income.total,
     range_change: change,
     range_change_pct: first.net > 0 ? change / first.net : null,
+    accounts: coverage,
     allocation: {
       by_class: allocate([...holdings.map((h) => ({ key: h.asset_class, label: h.asset_class, value: h.value })), ...other]),
+      by_sector: allocate([...holdings.map((h) => ({ key: h.sector, label: h.sector, value: h.value })), ...other]),
       by_account: allocate(invested.map((a) => ({ key: a.account_id, label: a.name, value: a.balance }))),
-      by_asset: allocate(holdings.map((h) => ({ key: h.asset, label: h.asset, value: h.value }))),
+      by_asset: allocate([...holdings.map((h) => ({ key: h.asset, label: h.asset_name || h.asset, value: h.value })), ...other]),
     },
     points: seriesPoints,
     movers,
+    recent_trades: recent.items,
+    recent_income: income.recent,
+    holdings: holdings.map((h) => ({ ...h, portfolio_weight: portfolioTotal > 0 ? h.value / portfolioTotal : 0 })),
     benchmark: bench ? {
       id: bench.id,
       label: bench.label,
@@ -160,6 +297,21 @@ export async function getPortfolio(range: Range = "6M", opts: { account_id?: str
       portfolio_pct: indexed.length > 1 ? indexed[indexed.length - 1].portfolio / 100 - 1 : null,
     } : null,
   };
+}
+
+async function incomeSummary(accountId?: string) {
+  const today = await getToday();
+  const year = `${today.slice(0, 4)}-01-01`;
+  const rows = await sql<{ flow_key: string; flow_date: string | null; flow_type: string | null; amount: number | null; asset: string | null; account_name: string | null }>(
+    `select flow_key, flow_date, flow_type, amount, asset, account_name from cash_flows
+     where ($1::varchar is null or account_id = $1)
+       and (lower(coalesce(flow_type, '')) like '%dividend%' or lower(coalesce(flow_type, '')) like '%interest%' or lower(coalesce(flow_type, '')) like '%income%')
+     order by flow_date desc nulls last`,
+    [accountId ?? null],
+  );
+  const total = round2(rows.reduce((s, r) => s + (r.amount ?? 0), 0));
+  const ytd = round2(rows.filter((r) => (r.flow_date ?? "") >= year).reduce((s, r) => s + (r.amount ?? 0), 0));
+  return { total, ytd, recent: rows.slice(0, 6) };
 }
 
 export type Trade = {

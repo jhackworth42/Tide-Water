@@ -86,7 +86,9 @@ Tidewater does not link banks. Data arrives by hand, CSV, the DuckDB push, the R
 | --- | --- | --- |
 | Holdings, allocation, per account | Present | done |
 | Returns vs balances | Balance and return toggle | done |
-| Benchmarks: VOO, VTI, VXUS, BND, EEM, QQQ, VNQ, EFA, BTC, ETH | Overlay, indexed to 100. A failed quote leaves the portfolio chart in place | done |
+| Benchmarks: SPY, VOO, VTI, VXUS, BND, EEM, QQQ, VNQ, EFA, BTC, ETH | Overlay, indexed to 100. A failed quote leaves the portfolio chart in place | done |
+| Per-security lots, 2026 returns, contributors | Performance tab. Default window is calendar 2026 | done |
+| Return versus a benchmark, and the same trades replayed into SPY | Attribution in dollars and basis points, plus a counterfactual chart. Missing buy history uses the opening value as a labeled starting buy | done |
 | Top movers | Ranked by change since the prior snapshot | done |
 | Hide an account from the tab | Account filter on the overview, holdings, and trades | done |
 | Live intraday estimates | Daily snapshots and wallet sync | out of scope |

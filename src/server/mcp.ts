@@ -10,6 +10,7 @@ import { listCategories } from "./categories";
 import { getCardCredits } from "./credits";
 import { badRequest } from "./errors";
 import { getHoldings, getPortfolio, listTrades } from "./investments";
+import { COMPARE, getPerformance, getSecurity, listLots, listSecurities, PERIODS } from "./securities";
 import { getNetWorth } from "./networth";
 import { getRecurring, upcomingFrom } from "./recurring";
 import { applyRules, createRule } from "./rules";
@@ -109,6 +110,25 @@ tool({ name: "query_trades", title: "Trades",
     offset: z.number().int().min(0).optional(),
   }),
   run: async (a) => listTrades({ ...a, from: a.from ?? addDays(await getToday(), -365) }) });
+tool({ name: "list_securities", title: "Securities",
+  description: "Each security consolidated across accounts: shares, average cost, market value, unrealized and realized gain, total return, and share of the portfolio. History is partial when buys are missing.",
+  input: z.object({ account_id: z.string().optional() }),
+  run: ({ account_id }) => listSecurities(account_id) });
+tool({ name: "list_security_lots", title: "Security lots",
+  description: "Every recorded buy and sell for one ticker, or for every ticker when symbol is left out. Does not invent trades.",
+  input: z.object({ symbol: z.string().max(40).optional(), account_id: z.string().optional(), side: z.enum(["buy", "sell"]).optional() }),
+  run: ({ symbol, account_id, side }) => listLots(symbol, { account_id, side }) });
+tool({ name: "get_investment_performance", title: "Investment performance",
+  description: "Defaults to calendar 2026 versus SPY. Returns, monthly grid, contributors, benchmark attribution in dollars and basis points, and what the same buys and sells would be worth in the benchmark. Opening values with no trade history are labeled starting buys.",
+  input: z.object({
+    period: z.enum(PERIODS).optional(),
+    account_id: z.string().optional(),
+    benchmark: z.enum(COMPARE).optional(),
+    symbol: z.string().max(40).optional().describe("When set, returns that security's detail, price history and trade markers."),
+  }),
+  run: ({ period, account_id, benchmark, symbol }) => symbol
+    ? getSecurity(symbol, period ?? "2026", benchmark ?? "SPY")
+    : getPerformance(period ?? "2026", account_id, benchmark ?? "SPY") });
 tool({ name: "upsert_sync_batch", title: "Sync data in", write: true,
   description: `Upsert accounts, balances, transactions, trades, cash_flows and positions in one all-or-nothing call. Safe to repeat: rows are keyed on account_id, transaction_id, trade_key, flow_key and snapshot_key, and a stable key is derived when one is left out. Trades and cash flows already stored are not changed unless update is true. ${SIGNS}`,
   input: s.syncBatchBody, run: (a) => syncBatch(a) });
