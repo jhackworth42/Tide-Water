@@ -4,11 +4,12 @@ import { Copy, Download } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { CsvImport } from "@/components/csv-import";
 import { snippets } from "@/components/snippets";
+import { Wallets } from "@/components/wallets";
 import { Badge, Button, Card, CardHead, cn, Empty, Field, IconButton, Input, Loading, Modal, PageHead, Segmented, Select, Switch, TableCard, td, th } from "@/components/ui";
 import { copy, send, useApi } from "@/lib/api";
 import { useQuery, useSettings, type DataStatus } from "@/lib/hooks";
 
-const TABS = [{ value: "general", label: "General" }, { value: "api", label: "API and MCP" }, { value: "sync", label: "Sync" }, { value: "data", label: "Data" }] as const;
+const TABS = [{ value: "general", label: "General" }, { value: "wallets", label: "Wallets" }, { value: "api", label: "API and MCP" }, { value: "sync", label: "Sync" }, { value: "data", label: "Data" }] as const;
 type Tab = (typeof TABS)[number]["value"];
 
 export default function SettingsPage() {
@@ -17,10 +18,10 @@ export default function SettingsPage() {
   return (
     <>
       <PageHead title="Settings">
-        <Segmented<Tab> label="Section" value={tab} onChange={(v) => setQuery({ tab: v === "general" ? null : v })} options={[...TABS]} />
+        <Segmented<Tab> label="Section" value={tab} onChange={(v) => setQuery({ tab: v === "general" ? null : v })} options={[...TABS]} className="scroll-quiet max-w-full overflow-x-auto" />
       </PageHead>
       <div className={cn("space-y-4", tab !== "sync" && "max-w-3xl")}>
-        {tab === "general" ? <General /> : tab === "api" ? <Api /> : tab === "sync" ? <Sync /> : <Data />}
+        {tab === "general" ? <General /> : tab === "wallets" ? <Wallets /> : tab === "api" ? <Api /> : tab === "sync" ? <Sync /> : <Data />}
       </div>
     </>
   );
@@ -193,7 +194,7 @@ function Data() {
         </div>
       </Card>
       <Card>
-        <CardHead title="Erase everything" sub="Deletes every account, transaction, budget, rule and trade, real or sample. Categories and settings stay." />
+        <CardHead title="Erase everything" sub="Deletes every account, wallet, transaction, budget, rule and trade, real or sample. Categories and settings stay." />
         <Button tone="danger" onClick={() => setAsk("erase")}>Erase everything</Button>
       </Card>
       <Modal open={ask === "clear"} onClose={close} title="Clear sample data?" description="Removes the invented accounts and everything in them. Anything you added or edited yourself stays.">

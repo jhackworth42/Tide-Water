@@ -347,14 +347,18 @@ async function logRun(run: { run_id: string; started_at: string; source: string;
   );
 }
 
+/** Extra work that must land, or roll back, together with a batch. */
+type SyncHooks = { before?: (q: Query) => Promise<void>; after?: (q: Query) => Promise<void> };
+
 /** Writes every table in one transaction, so a batch lands whole or not at all. */
-export async function syncBatch(batch: SyncBatch) {
+export async function syncBatch(batch: SyncBatch, hooks: SyncHooks = {}) {
   const source = batch.source ?? "api";
   const run_id = batch.run_id ?? newRunId();
   const started_at = nowUtc();
   try {
     return await withTx(async (q) => {
       const results: Record<string, SyncCounts & { unknown_categories?: string[] }> = {};
+      await hooks.before?.(q);
       if (batch.accounts) results.accounts = await syncAccounts(q, batch.accounts, source, batch.update);
       if (batch.positions) results.positions = await syncPositions(q, batch.positions, source, batch.update);
       if (batch.balances) results.balances = await syncBalances(q, batch.balances, source);
@@ -364,6 +368,7 @@ export async function syncBatch(batch: SyncBatch) {
         results.transactions = await syncTransactions(q, batch.transactions, source, batch.create_categories ?? false);
       }
       if (batch.ingest_runs) results.ingest_runs = await syncRuns(q, batch.ingest_runs);
+      await hooks.after?.(q);
       const sum = (f: "rows_read" | "rows_inserted" | "rows_updated") =>
         Object.values(results).reduce((s, r) => s + r[f], 0);
       const totals = { rows_read: sum("rows_read"), rows_inserted: sum("rows_inserted"), rows_updated: sum("rows_updated") };

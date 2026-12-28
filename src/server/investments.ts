@@ -37,8 +37,9 @@ export async function getHoldings(filter: { account_id?: string; asset_class?: s
      select p.asset, p.asset_name, p.account_id, coalesce(pr.nickname, a.account_name, p.account_name) as account_name,
        coalesce(a.institution, p.institution) as institution, p.quantity, p.price, coalesce(p.value_usd, 0) as value,
        p.cost_basis_usd as cost_basis, p.snapshot_date,
-       coalesce(m.asset_class, (select t.asset_class from trades t where t.asset = p.asset and t.asset_class is not null
-         order by t.trade_date desc limit 1)) as asset_class,
+       case when a.source = 'wallet' then case when p.asset like '%-PERP' then 'Perps' else 'Crypto' end
+         else coalesce(m.asset_class, (select t.asset_class from trades t where t.asset = p.asset and t.asset_class is not null
+           and t.source is distinct from 'wallet' order by t.trade_date desc limit 1)) end as asset_class,
        (select sum(o.value_usd) from positions_snapshots o join prior x on x.account_id is not distinct from o.account_id
          and x.d = o.snapshot_date where o.account_id is not distinct from p.account_id and o.asset = p.asset) as prev_value
      from positions_snapshots p
@@ -172,7 +173,8 @@ export async function listTrades(f: TradeFilter = {}) {
       `select count(*) as total,
          coalesce(sum(abs(notional_usd)) filter (where lower(side) like 'buy%'), 0) as bought,
          coalesce(sum(abs(notional_usd)) filter (where lower(side) like 'sell%'), 0) as sold,
-         coalesce(sum(fee), 0) as fees from trades ${w.clause}`,
+         coalesce(sum(case when fee_asset is null or upper(fee_asset) in ('USD', 'USDC', 'USDT', 'USDT0', 'USDH', 'USDE') then fee
+           when fee_asset = asset then fee * price else 0 end), 0) as fees from trades ${w.clause}`,
       w.params,
     ),
     sql<{ n: number }>("select count(*) as n from trades where is_cash_sweep"),

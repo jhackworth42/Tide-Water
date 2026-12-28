@@ -185,6 +185,9 @@ export async function deleteAccount(id: string) {
 
 /** Removes accounts with everything recorded against them. */
 export async function deleteAccounts(q: Query, ids: string[]) {
+  // A tracked wallet shares its account's id. It goes first: this waits for a sync that is
+  // saving, so the rows that sync adds are deleted too.
+  await q("delete from wallets where id = any($1::text[])", [ids]);
   for (const table of [
     "transactions", "balance_history", "positions_snapshots", "trades", "cash_flows", "card_credits",
     "category_rules", "accounts",

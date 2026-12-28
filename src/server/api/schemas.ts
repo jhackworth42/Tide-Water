@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isDate } from "@/lib/dates";
+import { addressProblem, EVM_CHAINS, WALLET_KINDS } from "@/lib/wallets";
 import { KINDS } from "../accounts";
 import { CREDIT_CADENCES } from "../credits";
 import { CADENCES } from "../recurring";
@@ -357,6 +358,23 @@ export const creditCreate = creditPatch.extend({
   account_id: id,
   name: text(100).min(1),
   amount_total: cents.refine((n) => n >= 0, "Send a positive amount"),
+});
+
+const walletFields = {
+  label: optional(text(60)).describe("A name for it, such as Cold storage"),
+  chains: z.array(z.enum(EVM_CHAINS)).max(EVM_CHAINS.length).optional().describe("EVM wallets only. Every chain when left out."),
+};
+export const walletCreate = z.object({
+  address: text(500).describe("The public address: 0x and 40 hex characters for evm and hyperliquid, base58 for solana. Never a private key."),
+  kind: z.enum(WALLET_KINDS),
+  ...walletFields,
+}).superRefine((w, ctx) => {
+  const message = addressProblem(w.kind, w.address);
+  if (message) ctx.addIssue({ code: "custom", path: ["address"], message });
+});
+export const walletPatch = z.object({
+  ...walletFields,
+  enabled: z.boolean().optional().describe("Off, syncing every wallet skips this one. Its last balance still counts."),
 });
 
 export const tradeQuery = z.object({

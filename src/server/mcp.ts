@@ -17,6 +17,7 @@ import { ensureSeeded } from "./seed";
 import { getToday } from "./settings";
 import { syncBatch } from "./sync";
 import { listTransactions, updateTransaction } from "./transactions";
+import { addWallet, listWallets, syncWallet, syncWallets } from "./wallets";
 
 type Tool = {
   name: string;
@@ -24,6 +25,8 @@ type Tool = {
   description: string;
   input: z.ZodType;
   write?: boolean;
+  /** It talks to servers outside the app. */
+  open?: boolean;
   run: (args: never) => Promise<unknown>;
 };
 const tools: Tool[] = [];
@@ -125,6 +128,18 @@ tool({ name: "create_category_rule", title: "Add a rule", write: true,
     return { rule: created, applied: apply_to_existing ? await applyRules({ rule_id: created.rule_id }) : null };
   } });
 
+tool({ name: "list_wallets", title: "Crypto wallets",
+  description: "Tracked EVM, Solana and Hyperliquid wallets with value, last sync time, status and any error.",
+  input: z.object({}), run: () => listWallets() });
+tool({ name: "add_wallet", title: "Track a wallet", write: true, open: true,
+  description: "Track a crypto wallet by its public address and load its balances, positions and Hyperliquid trades. Never send a private key or recovery phrase.",
+  input: s.walletCreate,
+  run: async (a) => syncWallet((await addWallet(a)).id) });
+tool({ name: "sync_wallets", title: "Sync wallets", write: true, open: true,
+  description: "Refresh one wallet, or every enabled wallet when wallet_id is left out. Safe to repeat. Check last_sync_status and last_sync_error: a chain that fails keeps its last known balance.",
+  input: z.object({ wallet_id: s.id.optional() }),
+  run: ({ wallet_id }) => (wallet_id ? syncWallet(wallet_id) : syncWallets()) });
+
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const descriptors = tools.map((t) => {
@@ -134,7 +149,7 @@ const descriptors = tools.map((t) => {
     title: t.title,
     description: t.description,
     inputSchema,
-    annotations: { readOnlyHint: !t.write, destructiveHint: false, idempotentHint: t.name !== "create_category_rule", openWorldHint: false },
+    annotations: { readOnlyHint: !t.write, destructiveHint: false, idempotentHint: !["create_category_rule", "add_wallet"].includes(t.name), openWorldHint: t.open ?? false },
   };
 });
 

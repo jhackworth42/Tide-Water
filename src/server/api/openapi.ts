@@ -43,7 +43,7 @@ export function openapi() {
       title: "Personal finance API",
       version: "1.0.0",
       description:
-        "Read and write accounts, transactions, budgets, recurring items, card credits and an investment ledger. " +
+        "Read and write accounts, transactions, budgets, recurring items, card credits, crypto wallets and an investment ledger. " +
         "Amounts are signed: negative is money out, positive is money in. Balances of credit cards and loans are the amount owed, as a positive number.",
     },
     servers: [{ url: "/api/v1" }],

@@ -526,7 +526,7 @@ export async function eraseAll(confirm: string) {
     await q(LOCK);
     for (const table of [
       "transactions", "balance_history", "positions_snapshots", "trades", "cash_flows", "card_credits", "category_rules",
-      "budgets", "recurring_items", "asset_meta", "ingest_runs", "accounts",
+      "budgets", "recurring_items", "asset_meta", "ingest_runs", "wallets", "accounts",
     ]) await q(`delete from ${table}`);
     await setSetting("sample_state", "cleared", q);
   });

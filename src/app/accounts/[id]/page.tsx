@@ -11,7 +11,7 @@ import { TransactionModal, TransactionRow } from "@/components/transaction";
 import { Button, Card, CardHead, cn, Empty, Loading, Modal, PageHead, Progress, Segmented } from "@/components/ui";
 import { qs, send, useApi } from "@/lib/api";
 import { formatFull, formatShort, RANGES, rangeStart, type Range } from "@/lib/dates";
-import { money, percent, quantity, signed, titleCase } from "@/lib/format";
+import { money, percent, price, quantity, signed, titleCase } from "@/lib/format";
 import { useStored, useToday } from "@/lib/hooks";
 import { KIND_COLOR, KIND_LABEL } from "@/lib/kinds";
 import type { Account } from "@/server/accounts";
@@ -117,7 +117,7 @@ export default function AccountPage() {
               {holdings.items.map((h) => (
                 <li key={h.asset} className="flex items-center gap-3 border-t py-2.5 text-sm">
                   <span className="min-w-0 flex-1"><span className="font-medium">{h.asset}</span> <span className="text-muted">{h.asset_name}</span></span>
-                  <span className="hidden text-muted sm:inline">{quantity(h.quantity)} at {money(h.price)}</span>
+                  <span className="hidden text-muted sm:inline">{quantity(h.quantity)}{h.price !== null && ` at ${price(h.price)}`}</span>
                   <span className="w-28 text-right font-medium">{money(h.value)}</span>
                   <span className={cn("w-24 text-right", h.gain === null ? "text-muted" : h.gain < 0 ? "text-bad" : "text-good")}>{h.gain === null ? "" : signed(h.gain)}</span>
                 </li>
@@ -141,7 +141,7 @@ export default function AccountPage() {
       </div>
       <AccountModal open={editing} account={a} onClose={() => setEditing(false)} onDelete={() => { setEditing(false); setDeleting(true); }} />
       <Modal open={deleting} onClose={() => setDeleting(false)} title={`Delete ${a.name}?`}>
-        <p className="text-sm text-muted">This deletes its transactions, balances, trades, positions and card credits too, and can&apos;t be undone. To keep the history, edit the account and turn off Open instead.</p>
+        <p className="text-sm text-muted">This deletes its transactions, balances, trades, positions and card credits too, and can&apos;t be undone.{a.source === "wallet" && " The wallet stops syncing too."} To keep the history, edit the account and turn off Open instead.</p>
         <div className="mt-5 flex justify-end gap-2">
           <Button tone="quiet" onClick={() => setDeleting(false)}>Keep it</Button>
           <Button tone="danger" onClick={async () => {

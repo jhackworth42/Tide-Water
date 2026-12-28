@@ -114,6 +114,7 @@ test("MCP lists every tool, runs them, and reports failures as tool errors", asy
   expect(names).toEqual([
     "get_net_worth", "list_accounts", "query_transactions", "get_budget_status", "get_spending_breakdown", "list_recurring",
     "list_card_credits", "get_portfolio_holdings", "query_trades", "upsert_sync_batch", "update_transaction", "create_category_rule",
+    "list_wallets", "add_wallet", "sync_wallets",
   ]);
   const run = async (name: string, args: object = {}) =>
     (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args } })).body.result;

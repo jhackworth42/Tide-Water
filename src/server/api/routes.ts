@@ -19,6 +19,7 @@ import * as seed from "../seed";
 import { getSetting, getToday, setSetting } from "../settings";
 import { listRuns, syncBatch } from "../sync";
 import * as transactions from "../transactions";
+import * as wallets from "../wallets";
 import * as s from "./schemas";
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -93,6 +94,28 @@ route({ method: "PATCH", path: "/accounts/{account_id}", tag: "Accounts", summar
 route({ method: "DELETE", path: "/accounts/{account_id}", tag: "Accounts",
   summary: "Delete an account and everything recorded against it",
   handler: ({ params }) => accounts.deleteAccount(params.account_id) });
+
+/* ---- crypto wallets ---- */
+
+route({ method: "GET", path: "/wallets", tag: "Wallets", summary: "Tracked crypto wallets with their value and last sync",
+  handler: () => wallets.listWallets() });
+route({ method: "POST", path: "/wallets", tag: "Wallets", summary: "Track a crypto wallet by its public address",
+  description: "Adds it without loading anything. Call its sync endpoint next. Adding a wallet already on the list answers 409.",
+  body: s.walletCreate, handler: ({ body }) => wallets.addWallet(body) });
+route({ method: "POST", path: "/wallets/sync", tag: "Wallets", summary: "Sync every enabled wallet",
+  description: "Answers 200 even when a wallet fails. Check last_sync_status and last_sync_error on each. Call it again when waiting is above 0.",
+  body: none, handler: () => wallets.syncWallets() });
+route({ method: "GET", path: "/wallets/{wallet_id}", tag: "Wallets", summary: "One wallet",
+  handler: ({ params }) => wallets.getWallet(params.wallet_id) });
+route({ method: "PATCH", path: "/wallets/{wallet_id}", tag: "Wallets", summary: "Change a wallet's label, chains or enabled flag",
+  description: "New chains count from the next sync.",
+  body: s.walletPatch, handler: ({ params, body }) => wallets.updateWallet(params.wallet_id, body) });
+route({ method: "DELETE", path: "/wallets/{wallet_id}", tag: "Wallets",
+  summary: "Stop tracking a wallet and delete its account, balances, positions and trades",
+  handler: ({ params }) => wallets.removeWallet(params.wallet_id) });
+route({ method: "POST", path: "/wallets/{wallet_id}/sync", tag: "Wallets", summary: "Read a wallet's balances, positions and trades now",
+  description: "Answers 200 even when a blockchain server fails: last_sync_status is ok, partial or error, and last_sync_error says why. Whatever failed keeps its last known balance.",
+  body: none, handler: ({ params }) => wallets.syncWallet(params.wallet_id) });
 
 /* ---- transactions ---- */
 

@@ -5,10 +5,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { AreaChart, Donut, PALETTE } from "@/components/charts";
 import { AccountSelect } from "@/components/pickers";
+import { WalletStrip } from "@/components/wallets";
 import { Badge, Button, Card, CardHead, cn, Empty, Input, Loading, PageHead, Segmented, Select, Stat, Switch, TableCard, td, th } from "@/components/ui";
 import { qs, useApi } from "@/lib/api";
 import { formatFull, formatShort, RANGES, type Range } from "@/lib/dates";
-import { money, money0, percent, quantity, signed, signed0, signedPercent, titleCase } from "@/lib/format";
+import { money, money0, percent, price, quantity, signed, signed0, signedPercent, titleCase } from "@/lib/format";
 import { useQuery, useStored } from "@/lib/hooks";
 import type { CashFlow, getPortfolio, Holding, Trade } from "@/server/investments";
 
@@ -28,6 +29,7 @@ export default function InvestmentsPage() {
       <PageHead title="Investments">
         <Segmented<Tab> label="Section" value={tab} onChange={(v) => setQuery({ tab: v === "overview" ? null : v })} options={[...TABS]} />
       </PageHead>
+      <WalletStrip />
       {tab === "overview" ? <Portfolio /> : tab === "holdings" ? <Holdings /> : tab === "trades" ? <Trades /> : <CashFlows />}
     </>
   );
@@ -40,7 +42,7 @@ function Portfolio() {
   const { data: p, error, mutate } = useApi<Awaited<ReturnType<typeof getPortfolio>>>(`/investments?range=${range}`);
   if (!p) return <Loading error={error} retry={() => mutate()} />;
   if (p.total_value === 0 && p.allocation.by_account.length === 0) {
-    return <Card><Empty title="No investment accounts yet">Add one under Accounts, or push positions from your sync script.</Empty></Card>;
+    return <Card><Empty title="No investment accounts yet">Add one under Accounts, track a crypto wallet above, or push positions from your sync script.</Empty></Card>;
   }
   const point = at === null ? null : p.points[Math.min(at, p.points.length - 1)];
   const all = p.allocation[split];
@@ -133,7 +135,7 @@ function Holdings() {
                 <td className={cn(td, "max-w-30 sm:max-w-64")}><span className="font-medium">{h.asset}</span><span className="block truncate text-[13px] text-muted">{h.asset_name}</span></td>
                 <td className={cn(td, "hidden max-w-48 truncate text-muted md:table-cell")}>{h.account_name}</td>
                 <td className={cn(td, "hidden text-right sm:table-cell")}>{quantity(h.quantity)}</td>
-                <td className={cn(td, "hidden text-right sm:table-cell")}>{h.price === null ? "\u2013" : money(h.price)}</td>
+                <td className={cn(td, "hidden text-right sm:table-cell")}>{h.price === null ? "\u2013" : price(h.price)}</td>
                 <td className={cn(td, "text-right font-medium")}>{money(h.value)}</td>
                 <td className={cn(td, "hidden text-right lg:table-cell")}>{h.cost_basis === null ? "\u2013" : money(h.cost_basis)}</td>
                 <td className={cn(td, "text-right", gainTone(h.gain))}>{h.gain === null ? "\u2013" : signed(h.gain)}<span className="block text-[13px]">{h.gain_pct !== null && signedPercent(h.gain_pct)}</span></td>
@@ -179,7 +181,7 @@ function Trades() {
                     <td className={td}><Badge tone={sideTone(t.side)}>{titleCase(t.side ?? "Other")}</Badge>{t.is_cash_sweep && <Badge className="ml-1.5">Sweep</Badge>}</td>
                     <td className={cn(td, "max-w-56 truncate")} title={t.asset_name ?? undefined}><span className="font-medium">{t.asset}</span> <span className="text-muted">{t.asset_name}</span></td>
                     <td className={cn(td, "text-right")}>{quantity(t.quantity)}</td>
-                    <td className={cn(td, "text-right")}>{t.price === null ? "\u2013" : money(t.price)}</td>
+                    <td className={cn(td, "text-right")}>{t.price === null ? "\u2013" : price(t.price)}</td>
                     <td className={cn(td, "text-right font-medium")}>{t.notional_usd === null ? "\u2013" : money(Math.abs(t.notional_usd))}</td>
                     <td className={cn(td, "text-right text-muted")}>{t.fee ? quantity(t.fee) + (t.fee_asset && t.fee_asset !== "USD" ? ` ${t.fee_asset}` : "") : "\u2013"}</td>
                     <td className={cn(td, "text-muted")}>{t.account_name}</td>

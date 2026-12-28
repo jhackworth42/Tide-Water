@@ -1,6 +1,6 @@
 # Tidewater
 
-A private personal finance app: net worth, accounts and cards, transactions, budgets, cash flow, recurring bills, investments, card credits and plain-language questions. Everything the screens do is also available over a REST API and an MCP server.
+A private personal finance app: net worth, accounts and cards, transactions, budgets, cash flow, recurring bills, investments, crypto wallets, card credits and plain-language questions. Everything the screens do is also available over a REST API and an MCP server.
 
 A new database starts with invented sample data. Clear, reset or erase it in **Settings > Data**.
 
@@ -66,9 +66,26 @@ python clients/push_ledger.py ledger.duckdb --url "$APP"
 
 It reads `FINANCE_API_TOKEN` and `CURSOR_API_KEY` from the environment.
 
+## Crypto wallets
+
+Paste a public address in **Settings > Wallets**, or call `POST /api/v1/wallets` and then `POST /api/v1/wallets/{id}/sync`. Each wallet writes to its own crypto account, so it shows up in net worth, accounts and investments. No key is needed, and nothing syncs on its own: use the button, `POST /api/v1/wallets/sync`, or the `sync_wallets` tool on a schedule of your own.
+
+| Type | What is read |
+| --- | --- |
+| `evm` | Native and major token balances on Ethereum, Arbitrum, Base, Optimism, Polygon and HyperEVM |
+| `solana` | SOL and major token balances |
+| `hyperliquid` | Spot, lent and staked tokens, perps, vault deposits, and the last 2,000 trades |
+
+Only the contracts listed in `src/server/chain/` count, because anyone can send a worthless token with a familiar name. DeFi deposits, NFTs and SOL in stake accounts are not read.
+
+- A sync answers 200 even when a chain is down. `last_sync_status` is `ok`, `partial` or `error`, and `last_sync_error` says why. Whatever failed keeps its last known balance.
+- Prices come from DeFiLlama, then CoinGecko, then the last known price. Hyperliquid tokens use Hyperliquid's own prices.
+- An open perp shows its size as the quantity and its open profit or loss as the value. The collateral is part of the USDC row.
+- Optional environment variables are used when set: `ALCHEMY_API_KEY` and `ETHERSCAN_API_KEY` for EVM chains, `HELIUS_API_KEY` for Solana.
+
 ## MCP
 
-Streamable HTTP at `/api/mcp`, with the same two headers. Tools: `get_net_worth`, `list_accounts`, `query_transactions`, `get_budget_status`, `get_spending_breakdown`, `list_recurring`, `list_card_credits`, `get_portfolio_holdings`, `query_trades`, `upsert_sync_batch`, `update_transaction`, `create_category_rule`.
+Streamable HTTP at `/api/mcp`, with the same two headers. Tools: `get_net_worth`, `list_accounts`, `query_transactions`, `get_budget_status`, `get_spending_breakdown`, `list_recurring`, `list_card_credits`, `get_portfolio_holdings`, `query_trades`, `upsert_sync_batch`, `update_transaction`, `create_category_rule`, `list_wallets`, `add_wallet`, `sync_wallets`.
 
 ## Layout
 
@@ -78,6 +95,7 @@ Streamable HTTP at `/api/mcp`, with the same two headers. Tools: `get_net_worth`
 | `src/server/` | Queries and rules, one file per area |
 | `src/server/api/` | Routes, request schemas, OpenAPI |
 | `src/server/mcp.ts` | MCP server |
+| `src/server/chain/` | Readers for blockchains and prices |
 | `src/app/`, `src/components/` | Pages and interface |
 | `src/lib/csv.ts` | CSV import |
 | `clients/` | Script that pushes a DuckDB ledger |
