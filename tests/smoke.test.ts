@@ -50,3 +50,18 @@ test("clearing the sample leaves nothing behind and does not come back", async (
   expect((await call("GET", "/accounts")).body.items).toEqual([]);
   expect((await call("GET", "/categories")).body.items.length).toBeGreaterThan(20);
 });
+
+test("sample data reloads around edited rows and deleted categories", async () => {
+  await call("POST", "/data/reload-sample", {});
+  const edit = async (path: string, body: object) => expect((await call("PATCH", path, body)).status, path).toBe(200);
+  await edit("/recurring/sample-rec-1", { status: "paused" });
+  await edit(`/rules/${(await call("GET", "/rules")).body.items[0].rule_id}`, { priority: 5 });
+  await edit("/card-credits/sample-credit-2", { amount_used: 10 });
+  expect((await call("PUT", "/budgets", { category_id: "groceries", month: (await call("GET", "/budgets")).body.month, amount: 777, rollover: false })).status).toBe(200);
+  for (const id of ["coffee", "groceries"]) expect((await call("DELETE", `/categories/${id}`)).status).toBe(200);
+  await call("POST", "/data/clear-sample", {});
+  const { status, body } = await call("POST", "/data/reload-sample", {});
+  expect(status, JSON.stringify(body)).toBe(200);
+  expect(body.sample_accounts).toBe(12);
+  expect((await call("GET", "/recurring")).body.items.find((r: { recurring_id: string }) => r.recurring_id === "sample-rec-1").status).toBe("paused");
+});

@@ -44,7 +44,8 @@ export const isCopilotExport = (headers: string[]) => {
 export function parseMoney(text: string | undefined): number | null {
   const s = (text ?? "").trim().replace(/\u2212/g, "-");
   if (!s) return null;
-  const n = Number(s.replace(/[$€£,\s()+]/g, "").replace(/^(.*)-$/, "-$1"));
+  const digits = s.replace(/[$€£,\s()+]/g, "").replace(/^(.*)-$/, "-$1");
+  const n = digits ? Number(digits) : NaN;
   if (!Number.isFinite(n)) return null;
   return s.startsWith("(") && s.endsWith(")") ? -Math.abs(n) : n;
 }

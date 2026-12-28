@@ -35,15 +35,15 @@ export function useApi<T>(path: string | null, options?: SWRConfiguration<T, Req
   return useSWR<T, RequestError>(path, get, { keepPreviousData: true, shouldRetryOnError: false, ...options });
 }
 
-/** Reloads whatever is on screen after a write. */
-export const refresh = () => mutate((key) => typeof key === "string");
+/** Reloads whatever is on screen after a write, except something that was just deleted. */
+export const refresh = (gone?: string) => mutate((key) => typeof key === "string" && key !== gone && !(gone && key.startsWith(`${gone}/`)));
 
 /** Sends a write, reports a failure in a toast, and refreshes the screen. Returns null when it fails. */
 export async function send<T = unknown>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, done?: string): Promise<T | null> {
   try {
     const result = await request<T>(method, path, body ?? (method === "DELETE" ? undefined : {}));
     if (done) toast.success(done);
-    await refresh();
+    await refresh(method === "DELETE" ? path : undefined);
     return result;
   } catch (e) {
     toast.error((e as Error).message);

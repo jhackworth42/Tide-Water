@@ -50,11 +50,19 @@ function Results({ onClose }: { onClose: () => void }) {
   const cats = q ? categories.filter((c) => hit(c.name)).slice(0, 5) : [];
   const txns = q.length > 1 ? (data?.items ?? []) : [];
 
+  // Results arrive late, so the highlighted row can vanish. Fall back to the first one, or Enter does nothing.
+  const [picked, setPicked] = useState("");
+  const rows = [
+    ...pages.map((n) => `page ${n.href}`), ...found.map((a) => `account ${a.account_id}`), ...cats.map((c) => `category ${c.category_id}`),
+    ...txns.map((t) => `txn ${t.transaction_id}`), "all transactions", "ask", "theme",
+  ];
+  const first = rows[0] === "all transactions" && q.length > 2 ? "ask" : rows[0];
+
   return (
-    <Command shouldFilter={false} label="Search">
+    <Command shouldFilter={false} label="Search" value={rows.includes(picked) ? picked : first} onValueChange={setPicked}>
       <div className="flex items-center gap-3 border-b px-4">
         <Search className="size-4.5 text-muted" />
-        <Command.Input autoFocus value={text} onValueChange={setText} placeholder="Search, jump to a page, or ask a question" className="h-13 flex-1 bg-transparent text-[15px] outline-none" />
+        <Command.Input autoFocus value={text} onValueChange={(t) => { setText(t); setPicked(""); }} placeholder="Search, jump to a page, or ask a question" className="h-13 flex-1 bg-transparent text-[15px] outline-none" />
       </div>
       <Command.List className="scroll-quiet max-h-[60dvh] overflow-y-auto p-2">
         <Command.Empty className="px-3 py-8 text-center text-sm text-muted">Nothing matches.</Command.Empty>

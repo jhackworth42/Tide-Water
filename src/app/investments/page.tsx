@@ -113,7 +113,7 @@ function Holdings() {
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <AccountSelect none="All accounts" kinds={INVESTED} value={account} onChange={setAccount} className="w-56 bg-surface" />
+        <AccountSelect label="Account" none="All accounts" kinds={INVESTED} value={account} onChange={setAccount} className="w-56 bg-surface" />
         <p className="text-sm text-muted">{money(value)} in {items.length} positions{latest && `, latest snapshot ${formatShort(latest)}`}</p>
       </div>
       {items.length === 0 ? <Card><Empty title="No positions">Push a positions snapshot to see holdings here.</Empty></Card> : (
@@ -160,7 +160,7 @@ function Trades() {
     <>
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <Input type="search" aria-label="Search trades" placeholder="Search trades" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-surface sm:w-52" />
-        <AccountSelect none="All accounts" kinds={INVESTED} value={account} onChange={setAccount} className="w-56 bg-surface" />
+        <AccountSelect label="Account" none="All accounts" kinds={INVESTED} value={account} onChange={setAccount} className="w-56 bg-surface" />
         <div className="sm:ml-auto"><Switch label={`Show cash sweeps${data ? ` (${data.cash_sweeps})` : ""}`} checked={sweeps} onChange={setSweeps} /></div>
       </div>
       {!data ? <Loading error={error} retry={() => mutate()} /> : (
@@ -210,7 +210,7 @@ function CashFlows() {
           <option value="">All types</option>
           {every?.by_type.map((t) => <option key={t.flow_type} value={t.flow_type}>{titleCase(t.flow_type)}</option>)}
         </Select>
-        <AccountSelect none="All accounts" value={account} onChange={setAccount} className="w-56 bg-surface" />
+        <AccountSelect label="Account" none="All accounts" value={account} onChange={setAccount} className="w-56 bg-surface" />
       </div>
       {!data ? <Loading error={error} retry={() => mutate()} /> : data.items.length === 0 ? <Card><Empty title="No cash flows">Deposits, withdrawals, dividends and fees arrive through the sync API.</Empty></Card> : (
         <>

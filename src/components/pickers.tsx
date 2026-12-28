@@ -114,12 +114,13 @@ export function MultiSelect({ label, options, value, onChange }: {
   );
 }
 
-export function AccountSelect({ value, onChange, none, kinds, className }: {
-  value: string; onChange: (id: string) => void; none?: string; kinds?: string[]; className?: string;
+/** Takes its name from the Field around it, or from `label` when it stands alone. */
+export function AccountSelect({ value, onChange, none, kinds, className, label }: {
+  value: string; onChange: (id: string) => void; none?: string; kinds?: string[]; className?: string; label?: string;
 }) {
   const accounts = useAccounts().filter((a) => !kinds || kinds.includes(a.kind));
   return (
-    <select aria-label="Account" value={value} onChange={(e) => onChange(e.target.value)} className={cn(box, "pr-7", className)}>
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={cn(box, "pr-7", className)}>
       {none !== undefined && <option value="">{none}</option>}
       {none === undefined && !value && <option value="" disabled>Choose an account</option>}
       {accounts.map((a) => (

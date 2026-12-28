@@ -43,6 +43,8 @@ const optional = <T extends z.ZodType>(s: T) => s.nullable().optional();
 /** Splits a comma-separated query value into a list. */
 export const list = z.string().max(4000).transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean));
 export const flag = z.enum(["true", "false"]).transform((s) => s === "true");
+/** A whole number, or the text of one from a CSV. */
+const count = z.union([z.number().int(), z.string().trim().regex(/^\d+(\.0)?$/, "Not a whole number").transform(Number)]);
 export const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 export const range = z.enum(["1M", "3M", "6M", "YTD", "1Y", "ALL"]);
 
@@ -139,8 +141,8 @@ export const runRow = z.object({
   run_id: id,
   started_at: optional(timestampUtc),
   source: optional(text(100)),
-  rows_read: optional(z.number().int()),
-  rows_inserted: optional(z.number().int()),
+  rows_read: optional(count),
+  rows_inserted: optional(count),
   status: optional(text(50)),
   notes: optional(text(2000)),
 });

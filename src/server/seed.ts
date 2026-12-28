@@ -354,6 +354,10 @@ const BUDGETS: [string, number, boolean][] = [
 async function insertSample(q: Query) {
   const today = await getToday(q);
   const data = build(today);
+  // Sample rows the owner edited are theirs now, and categories can be deleted. A reload works around both.
+  const kept = "on conflict do nothing";
+  const live = new Set((await q<{ category_id: string }>("select category_id from categories")).map((c) => c.category_id));
+  const category = (id: string | null) => (id !== null && live.has(id) ? id : null);
   await insertRows(q, "accounts", LEDGER.accounts.columns, ACCOUNTS.map((a) => ({
     account_id: a.id, institution: a.inst, account_name: a.name, account_type: a.type, last4: a.last4, source: SAMPLE, active: true,
   })));
@@ -370,11 +374,12 @@ async function insertSample(q: Query) {
   await insertRows(q, "cash_flows", LEDGER.cash_flows.columns, data.flows.map((t) => ({ ...t, ingested_at: at })));
   await insertRows(q, "positions_snapshots", LEDGER.positions_snapshots.columns, data.snapshots.map((t) => ({ ...t, ingested_at: at })));
   await insertRows(q, "asset_meta", ["asset", "asset_class", "is_sample"],
-    Object.entries(ASSETS).map(([asset, a]) => ({ asset, asset_class: a.cls, is_sample: true })), "on conflict do nothing");
+    Object.entries(ASSETS).map(([asset, a]) => ({ asset, asset_class: a.cls, is_sample: true })), kept);
 
   await insertRows(q, "category_rules",
     ["rule_id", "name", "priority", "enabled", "match_type", "pattern", "max_amount", "set_category_id", "add_tags", "rename_to", "mark_reviewed", "is_sample"],
-    RULES.map((r) => ({ priority: 100, enabled: true, match_type: "contains", add_tags: [], mark_reviewed: false, ...r, is_sample: true })));
+    RULES.filter((r) => live.has(r.set_category_id))
+      .map((r) => ({ priority: 100, enabled: true, match_type: "contains", add_tags: [], mark_reviewed: false, ...r, is_sample: true })), kept);
 
   const recurring = [
     ...RECURRING.map(([name, item_type, merchant_match, category_id, account_id, amount, cadence, day], i) => {
@@ -397,7 +402,7 @@ async function insertSample(q: Query) {
   ];
   await insertRows(q, "recurring_items",
     ["recurring_id", "name", "item_type", "merchant_match", "category_id", "account_id", "amount", "cadence", "next_due_date", "status", "notes", "is_sample"],
-    recurring);
+    recurring.map((r) => ({ ...r, category_id: category(r.category_id) })), kept);
 
   await insertRows(q, "transactions",
     ["transaction_id", "account_id", "txn_date", "merchant", "merchant_raw", "amount", "currency", "status", "category_id",
@@ -407,8 +412,8 @@ async function insertSample(q: Query) {
       return {
         transaction_id: `sample-txn-${t.key ?? String(i + 1).padStart(5, "0")}`, account_id: t.account, txn_date: t.date,
         merchant: t.merchant, merchant_raw: t.raw ?? t.merchant.toUpperCase(), amount: t.amount, currency: "USD",
-        status: age <= 1 && t.category !== "transfer" ? "pending" : "posted", category_id: t.category,
-        category_source: t.category ? "auto" : "none", tags: t.tags ?? [], notes: t.notes ?? null,
+        status: age <= 1 && t.category !== "transfer" ? "pending" : "posted", category_id: category(t.category),
+        category_source: category(t.category) ? "auto" : "none", tags: t.tags ?? [], notes: t.notes ?? null,
         reviewed: age > 7, excluded: t.excluded ?? false, source: SAMPLE,
       };
     }));
@@ -416,14 +421,14 @@ async function insertSample(q: Query) {
     { split_id: "sample-split-1", transaction_id: "sample-txn-split", category_id: "groceries", amount: -138.4, notes: null, position: 0 },
     { split_id: "sample-split-2", transaction_id: "sample-txn-split", category_id: "home-goods", amount: -48.97, notes: "Storage bins", position: 1 },
     { split_id: "sample-split-3", transaction_id: "sample-txn-split", category_id: "clothing", amount: -24.99, notes: null, position: 2 },
-  ]);
+  ].map((s) => ({ ...s, category_id: category(s.category_id) })));
   await linkRecurring(q);
 
   const from = addMonths(monthStart(today), -5);
   await insertRows(q, "budgets", ["budget_id", "category_id", "month", "amount", "rollover", "is_sample"],
-    BUDGETS.map(([category_id, amount, rollover]) => ({
+    BUDGETS.filter(([id]) => live.has(id)).map(([category_id, amount, rollover]) => ({
       budget_id: `sample-budget-${category_id}`, category_id, month: from, amount, rollover, is_sample: true,
-    })), "on conflict (category_id, month) do nothing");
+    })), kept);
 
   const quarter = addMonths(monthStart(today), -((Number(today.slice(5, 7)) - 1) % 3));
   const half = Number(today.slice(5, 7)) <= 6 ? `${today.slice(0, 4)}-01-01` : `${today.slice(0, 4)}-07-01`;
@@ -442,7 +447,7 @@ async function insertSample(q: Query) {
     ]);
 
   await insertRows(q, "ingest_runs", ["run_id", "started_at", "source", "rows_read", "rows_inserted", "status", "notes"],
-    [21, 14, 7, 0].map((ago, i) => ({
+    [22, 15, 8, 1].map((ago, i) => ({
       run_id: `sample-${addDays(today, -ago).replaceAll("-", "")}T110000-${stableHash(ago).slice(0, 6)}`,
       started_at: `${addDays(today, -ago)} 11:00:00`, source: SAMPLE, rows_read: [412, 398, 405, 421][i],
       rows_inserted: [31, 27, 29, 34][i], status: "success", notes: "Sample run: invented to show what sync history looks like",

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { send } from "@/lib/api";
-import { formatShort } from "@/lib/dates";
+import { addMonths, formatShort, monthStart } from "@/lib/dates";
 import { money, money0, titleCase } from "@/lib/format";
 import { useToday } from "@/lib/hooks";
 import type { CardCredit } from "@/server/credits";
@@ -15,6 +15,13 @@ const CADENCE: Record<CardCredit["cadence"], string> = {
 const CATEGORIES = ["airline", "hotel", "dining", "shopping", "travel", "rideshare", "streaming", "entertainment", "wellness", "other"];
 
 const left = (c: CardCredit) => (c.days_left < 0 ? "Expired" : c.days_left === 0 ? "Ends today" : c.days_left === 1 ? "1 day left" : c.days_left <= 60 ? `${c.days_left} days left` : `Until ${formatShort(c.expires_on)}`);
+
+const MONTHS: Partial<Record<CardCredit["cadence"], number>> = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 };
+/** Most cards reset credits by the calendar: the first of the month, quarter, half or year. */
+const periodStart = (today: string, cadence: CardCredit["cadence"]) => {
+  const months = MONTHS[cadence];
+  return months ? addMonths(monthStart(today), -((Number(today.slice(5, 7)) - 1) % months)) : today;
+};
 
 export function CreditList({ items }: { items: CardCredit[] }) {
   const [using, setUsing] = useState<CardCredit | null>(null);
@@ -85,12 +92,13 @@ function CreditForm({ credit: c, onClose }: { credit?: CardCredit; onClose: () =
     cadence: c?.cadence ?? ("annual" as CardCredit["cadence"]), start: c?.period_start ?? "", end: c?.expires_on ?? "", renew: c?.auto_renew ?? true, notes: c?.notes ?? "",
   });
   const [busy, setBusy] = useState(false);
+  const start = form.start || (today ? periodStart(today, form.cadence) : "");
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change });
   const save = async () => {
     setBusy(true);
     const ok = await send(c ? "PATCH" : "POST", c ? `/card-credits/${c.credit_id}` : "/card-credits", {
       account_id: form.account_id, name: form.name.trim(), category: form.category, amount_total: Number(form.total), amount_used: Number(form.used || 0),
-      cadence: form.cadence, period_start: form.start || today || undefined, expires_on: form.end || undefined, auto_renew: form.renew, notes: form.notes || null,
+      cadence: form.cadence, period_start: start || undefined, expires_on: form.end || undefined, auto_renew: form.renew, notes: form.notes || null,
     }, c ? "Credit saved" : "Credit added");
     setBusy(false);
     if (ok) onClose();
@@ -112,7 +120,7 @@ function CreditForm({ credit: c, onClose }: { credit?: CardCredit; onClose: () =
             {Object.entries(CADENCE).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </Select>
         </Field>
-        <Field label="Period starts"><Input type="date" value={form.start || today || ""} onChange={(e) => set({ start: e.target.value })} /></Field>
+        <Field label="Period starts"><Input type="date" value={start} onChange={(e) => set({ start: e.target.value })} /></Field>
         <Field label="Expires" hint={c ? undefined : "Worked out if left blank"}><Input type="date" value={form.end} onChange={(e) => set({ end: e.target.value })} /></Field>
       </div>
       {form.cadence !== "one_time" && <Switch label="Start fresh after it expires" checked={form.renew} onChange={(renew) => set({ renew })} />}

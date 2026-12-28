@@ -33,7 +33,7 @@ export default function OverviewPage() {
     <>
       <PageHead title="Overview" sub={formatWeekday(data.as_of)} />
       <div className="grid gap-4 lg:grid-cols-6">
-        <NetWorthCard data={data.net_worth} range={range} onRange={setRange} />
+        {data.net_worth.groups.length === 0 ? <StartCard /> : <NetWorthCard data={data.net_worth} range={range} onRange={setRange} />}
         <BudgetCard budget={budget} />
         <Card className="lg:col-span-3">
           <CardHead title="Cash flow" sub={`${formatMonth(data.as_of)} so far`} action={<More href="/cash-flow">Details</More>} />
@@ -137,6 +137,30 @@ function Legend({ slices }: { slices: { key: string; label: string; value: numbe
         ))}
       </ul>
     </>
+  );
+}
+
+/** Takes the chart's place while the ledger has no accounts. */
+function StartCard() {
+  const ways = [
+    ["/accounts", "Add an account", "Enter a balance by hand."],
+    ["/settings?tab=data", "Import a CSV", "From your bank, Copilot Money or the DuckDB ledger."],
+    ["/settings?tab=api", "Connect a script or assistant", "Push data through the API, or connect over MCP."],
+  ];
+  return (
+    <Card className="lg:col-span-6">
+      <CardHead title="Add your accounts" sub="Net worth and spending fill in as data arrives." />
+      <ul className="-mb-2">
+        {ways.map(([href, title, about]) => (
+          <li key={href} className="border-t">
+            <Link href={href} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 text-sm hover:bg-raised/60">
+              <span className="min-w-0 flex-1"><span className="block font-medium">{title}</span> <span className="text-muted">{about}</span></span>
+              <ArrowRight className="size-4 text-muted" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

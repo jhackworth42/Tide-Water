@@ -72,7 +72,7 @@ export async function spendingByCategory(from: string, to: string, prior?: { fro
        coalesce(c.icon, 'circle-help') as icon, coalesce(c.color, '#8b95a7') as color,
        coalesce(-sum(l.amount) filter (where l.txn_date between $1 and $2), 0) as spent,
        coalesce(-sum(l.amount) filter (where l.txn_date between $3 and $4), 0) as previous,
-       count(*) filter (where l.txn_date between $1 and $2) as transactions
+       count(distinct l.transaction_id) filter (where l.txn_date between $1 and $2) as transactions
      from transaction_lines l left join categories c on c.category_id = l.category_id
      where l.line_kind = 'expense' and not l.excluded
        and (l.txn_date between $1 and $2 or l.txn_date between $3 and $4)
@@ -92,7 +92,7 @@ export async function spendingByCategory(from: string, to: string, prior?: { fro
 
 export async function topMerchants(from: string, to: string, opts: { category_id?: string; limit?: number } = {}) {
   return sql<{ merchant: string; spent: number; transactions: number }>(
-    `select merchant, -sum(amount) as spent, count(*) as transactions from transaction_lines
+    `select merchant, -sum(amount) as spent, count(distinct transaction_id) as transactions from transaction_lines
      where line_kind = 'expense' and not excluded and txn_date between $1 and $2
        and ($3::text is null or category_id = $3)
      group by merchant having sum(amount) < 0 order by spent desc limit $4`,
