@@ -33,16 +33,21 @@ export default function OverviewPage() {
     <>
       <PageHead title="Overview" sub={formatWeekday(data.as_of)} />
       <div className="grid gap-4 lg:grid-cols-6">
+        <SpendingCard data={data} />
         {data.net_worth.groups.length === 0 ? <StartCard /> : <NetWorthCard data={data.net_worth} range={range} onRange={setRange} />}
-        <BudgetCard budget={budget} />
+        <BudgetCard budget={budget} free={data.free_to_spend} />
         <Card className="lg:col-span-3">
-          <CardHead title="Cash flow" sub={`${formatMonth(data.as_of)} so far`} action={<More href="/cash-flow">Details</More>} />
+          <CardHead title="Net this month" sub={`${formatMonth(data.as_of)} so far`} action={<More href="/cash-flow">Details</More>} />
           <dl className="grid grid-cols-2 gap-x-4 gap-y-4">
             <Stat label="Income" value={money0(cash_flow.income)} tone="good" />
             <Stat label="Spending" value={money0(cash_flow.spending)} />
             <Stat label="Net savings" value={signed0(cash_flow.net)} tone={cash_flow.net < 0 ? "bad" : undefined} />
             <Stat label="Savings rate" value={percent(cash_flow.savings_rate, 0)} tone={(cash_flow.savings_rate ?? 0) < 0 ? "bad" : undefined} />
           </dl>
+          <p className="mt-4 text-sm text-muted">
+            Last month by this day: {money0(data.previous_cash_flow.spending)} spent, {signed0(data.previous_cash_flow.net)} net.
+            {cash_flow.excluded_spending > 0 && ` ${money0(cash_flow.excluded_spending)} excluded.`}
+          </p>
           <div className="mt-5 space-y-2.5 text-[13px] text-muted" aria-hidden>
             {([["Income", cash_flow.income, "var(--good)"], ["Spending", cash_flow.spending, "var(--accent)"]] as const).map(([label, v, color]) => (
               <div key={label} className="flex items-center gap-3">
@@ -80,12 +85,12 @@ export default function OverviewPage() {
           <Card>
             <CardHead title="Coming up" action={<More href="/recurring">All</More>} />
             {upcoming.length === 0 ? <p className="text-sm text-muted">Nothing due in the next three weeks.</p> : (
-              <ul className="space-y-3">
+              <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
                 {upcoming.map((u) => (
-                  <li key={`${u.recurring_id}${u.date}`} className="flex items-center gap-3 text-sm">
+                  <li key={`${u.recurring_id}${u.date}`} className="w-36 shrink-0 rounded-xl border px-3 py-2 text-sm">
                     <CategoryIcon icon={u.icon} color={u.color} size="sm" />
-                    <span className="min-w-0 flex-1 truncate">{u.name}</span>
-                    <span className="text-[13px] text-muted">{formatShort(u.date)}</span>
+                    <span className="mt-2 block truncate font-medium">{u.name}</span>
+                    <span className="block text-[13px] text-muted">{formatShort(u.date)}</span>
                     <span className="font-medium">{money(u.amount)}</span>
                   </li>
                 ))}
@@ -218,7 +223,31 @@ function NetWorthCard({ data, range, onRange }: { data: Overview["net_worth"]; r
   );
 }
 
-function BudgetCard({ budget }: { budget: Overview["budget"] }) {
+function SpendingCard({ data }: { data: Overview }) {
+  const pace = data.spending;
+  const free = data.free_to_spend;
+  return (
+    <Card className="lg:col-span-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-sm text-muted">Free to spend</p>
+          <p className="mt-0.5 text-4xl font-semibold tracking-tight">{free === null ? "No budget yet" : money0(free)}</p>
+          <p className="mt-1 text-sm text-muted">{money0(pace.spent)} spent this month, not counting recurring charges</p>
+        </div>
+        <More href="/budgets">Budgets</More>
+      </div>
+      <div className="mt-4">
+        <AreaChart
+          points={pace.points.map((p) => ({ label: formatShort(p.date), value: p.spent }))}
+          guide={pace.target > 0 ? pace.guide.map((p) => ({ label: formatShort(p.date), value: p.spent })) : undefined}
+          describe="Spending so far this month, with an even pace as a dotted line"
+        />
+      </div>
+    </Card>
+  );
+}
+
+function BudgetCard({ budget, free }: { budget: Overview["budget"]; free: number | null }) {
   return (
     <Card className="lg:col-span-3">
       <CardHead title="Budget" sub={formatMonth(`${budget.month}-01`)} action={<More href="/budgets">Details</More>} />
@@ -226,6 +255,7 @@ function BudgetCard({ budget }: { budget: Overview["budget"] }) {
         <Empty title="No budget yet" action={<Link href="/budgets" className="text-sm font-medium text-accent hover:underline">Set one up</Link>}>Give your main categories a monthly amount to see your pace.</Empty>
       ) : (
         <>
+          {free !== null && <p className="mb-3 text-sm text-muted">{money0(free)} free to spend</p>}
           <PaceSummary budget={budget} />
           {budget.budgeted.length > 0 && (
             <ul className="mt-4 space-y-2 border-t pt-4 text-sm">

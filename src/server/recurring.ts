@@ -134,7 +134,29 @@ export function upcomingFrom(items: RecurringItem[], days: number): Upcoming[] {
 export async function getRecurringItem(id: string) {
   const item = (await listRecurring()).find((r) => r.recurring_id === id);
   if (!item) throw notFound("Recurring item");
-  return item;
+  const payments = await sql<{ transaction_id: string; txn_date: string; merchant: string; amount: number }>(
+    `select transaction_id, txn_date, merchant, amount from transactions where recurring_id = $1 order by txn_date desc limit 24`,
+    [id],
+  );
+  return { ...item, payments };
+}
+
+/** This month's recurring charges: already paid, and still expected. */
+export async function recurringMonth() {
+  const today = await getToday();
+  const start = `${today.slice(0, 7)}-01`;
+  const items = (await listRecurring("active")).filter((i) => i.item_type !== "income");
+  const paid = items.filter((i) => i.last_paid_date && i.last_paid_date >= start);
+  const due = items.filter((i) => !paid.includes(i) && i.next_due_date.slice(0, 7) === today.slice(0, 7));
+  const changed = items.filter((i) => i.last_paid_amount != null && i.previous_amount != null && i.last_paid_amount !== i.previous_amount);
+  return {
+    paid: paid.map((i) => ({ recurring_id: i.recurring_id, name: i.name, amount: i.last_paid_amount, date: i.last_paid_date })),
+    due: due.map((i) => ({ recurring_id: i.recurring_id, name: i.name, amount: i.amount, date: i.next_due_date })),
+    price_changes: changed.map((i) => ({
+      recurring_id: i.recurring_id, name: i.name, previous: i.previous_amount, current: i.last_paid_amount,
+      change: round2((i.last_paid_amount ?? 0) - (i.previous_amount ?? 0)),
+    })),
+  };
 }
 
 export async function saveRecurring(id: string | null, input: RecurringInput) {

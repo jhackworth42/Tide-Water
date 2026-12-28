@@ -35,16 +35,29 @@ export default function InvestmentsPage() {
   );
 }
 
+const BENCHES = ["", "VOO", "VTI", "VXUS", "BND", "EEM", "QQQ", "VNQ", "EFA", "BTC", "ETH"] as const;
+
 function Portfolio() {
   const [range, setRange] = useStored<Range>("range", "6M");
+  const [account, setAccount] = useStored<string>("invest-account", "");
+  const [benchmark, setBenchmark] = useStored<(typeof BENCHES)[number]>("invest-benchmark", "");
+  const [mode, setMode] = useStored<"balance" | "return">("invest-mode", "balance");
   const [split, setSplit] = useState<"by_class" | "by_account" | "by_asset">("by_class");
   const [at, setAt] = useState<number | null>(null);
-  const { data: p, error, mutate } = useApi<Awaited<ReturnType<typeof getPortfolio>>>(`/investments?range=${range}`);
+  const { data: p, error, mutate } = useApi<Awaited<ReturnType<typeof getPortfolio>>>(`/investments${qs({ range, account_id: account || undefined, benchmark: benchmark || undefined })}`);
   if (!p) return <Loading error={error} retry={() => mutate()} />;
   if (p.total_value === 0 && p.allocation.by_account.length === 0) {
     return <Card><Empty title="No investment accounts yet">Add one under Accounts, track a crypto wallet above, or push positions from your sync script.</Empty></Card>;
   }
   const point = at === null ? null : p.points[Math.min(at, p.points.length - 1)];
+  const indexed = p.benchmark?.points ?? [];
+  const start = p.points[0]?.value ?? 0;
+  const chartPoints = mode === "return" && indexed.length > 1
+    ? indexed.map((x) => ({ label: formatShort(x.date), value: x.portfolio }))
+    : mode === "return" && start > 0
+      ? p.points.map((x) => ({ label: formatShort(x.date), value: (x.value / start) * 100 }))
+      : p.points.map((x) => ({ label: formatShort(x.date), value: x.value }));
+  const compare = mode === "return" && indexed.length > 1 ? indexed.map((x) => ({ label: formatShort(x.date), value: x.benchmark })) : undefined;
   const all = p.allocation[split];
   const top = all.slice(0, 9);
   const rest = all.slice(9);
@@ -58,17 +71,41 @@ function Portfolio() {
             <p className="text-sm text-muted">Portfolio value{point && ` on ${formatFull(point.date)}`}</p>
             <p className="text-4xl font-semibold tracking-tight">{money0(point?.value ?? p.total_value)}</p>
             <p className={cn("mt-1 text-sm font-medium", gainTone(p.range_change))}>
-              {signed0(p.range_change)} ({signedPercent(p.range_change_pct)}) <span className="font-normal text-muted">since {formatShort(p.points[0].date)}, deposits included</span>
+              {signed0(p.range_change)} ({signedPercent(p.range_change_pct)}) <span className="font-normal text-muted">{p.points[0] ? `since ${formatShort(p.points[0].date)}, deposits included` : "no history yet"}</span>
             </p>
+            {p.benchmark && p.benchmark.change_pct !== null && (
+              <p className="mt-1 text-sm text-muted">{p.benchmark.label}: {signedPercent(p.benchmark.change_pct)} over this range. Portfolio {signedPercent(p.benchmark.portfolio_pct)}.</p>
+            )}
           </div>
-          <Segmented label="Range" value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: r }))} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <AccountSelect label="Account" none="All accounts" kinds={INVESTED} value={account} onChange={setAccount} className="w-44 bg-surface" />
+            <Select aria-label="Benchmark" value={benchmark} onChange={(e) => setBenchmark(e.target.value as typeof benchmark)} className="w-40 bg-surface">
+              <option value="">No benchmark</option>
+              {BENCHES.filter(Boolean).map((id) => <option key={id} value={id}>{id}</option>)}
+            </Select>
+            <Segmented label="Chart" value={mode} onChange={setMode} options={[{ value: "balance", label: "Balance" }, { value: "return", label: "Return" }]} />
+            <Segmented label="Range" value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: r }))} />
+          </div>
         </div>
-        <div className="mt-4"><AreaChart points={p.points.map((x) => ({ label: formatShort(x.date), value: x.value }))} onHover={setAt} describe="Portfolio value over time" /></div>
+        <div className="mt-4"><AreaChart points={chartPoints} compare={compare} onHover={setAt} format={mode === "return" ? (n) => n.toFixed(0) : undefined} describe={mode === "return" ? "Portfolio return indexed to 100" : "Portfolio value over time"} /></div>
         <dl className="mt-4 grid grid-cols-2 gap-4 border-t pt-4 sm:grid-cols-3">
           <Stat label="Cost basis" value={money0(p.cost_basis)} />
           <Stat label="Unrealized gain" value={signed0(p.unrealized_gain)} hint={signedPercent(p.unrealized_gain_pct)} tone={p.unrealized_gain < 0 ? "bad" : "good"} />
         </dl>
       </Card>
+      {p.movers.length > 0 && (
+        <Card>
+          <CardHead title="Top movers" sub="Change since the previous snapshot" />
+          <ul>
+            {p.movers.map((m) => (
+              <li key={`${m.asset}-${m.account_name}`} className="flex items-center gap-3 border-t py-2 text-sm">
+                <span className="min-w-0 flex-1 truncate">{m.asset_name || m.asset}<span className="text-muted"> · {m.account_name}</span></span>
+                <span className={cn("font-medium", gainTone(m.change))}>{signed(m.change ?? 0)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card>
         <CardHead title="Allocation" action={
           <Segmented label="Group by" value={split} onChange={setSplit} options={[{ value: "by_class", label: "Class" }, { value: "by_account", label: "Account" }, { value: "by_asset", label: "Asset" }]} />

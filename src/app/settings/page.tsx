@@ -9,7 +9,7 @@ import { Badge, Button, Card, CardHead, cn, Empty, Field, IconButton, Input, Loa
 import { copy, send, useApi } from "@/lib/api";
 import { useQuery, useSettings, type DataStatus } from "@/lib/hooks";
 
-const TABS = [{ value: "general", label: "General" }, { value: "wallets", label: "Wallets" }, { value: "api", label: "API and MCP" }, { value: "sync", label: "Sync" }, { value: "data", label: "Data" }] as const;
+const TABS = [{ value: "general", label: "General" }, { value: "connections", label: "Connections" }, { value: "wallets", label: "Wallets" }, { value: "api", label: "API and MCP" }, { value: "sync", label: "Sync" }, { value: "data", label: "Data" }] as const;
 type Tab = (typeof TABS)[number]["value"];
 
 export default function SettingsPage() {
@@ -21,7 +21,7 @@ export default function SettingsPage() {
         <Segmented<Tab> label="Section" value={tab} onChange={(v) => setQuery({ tab: v === "general" ? null : v })} options={[...TABS]} className="scroll-quiet max-w-full overflow-x-auto" />
       </PageHead>
       <div className={cn("space-y-4", tab !== "sync" && "max-w-3xl")}>
-        {tab === "general" ? <General /> : tab === "wallets" ? <Wallets /> : tab === "api" ? <Api /> : tab === "sync" ? <Sync /> : <Data />}
+        {tab === "general" ? <General /> : tab === "connections" ? <Connections /> : tab === "wallets" ? <Wallets /> : tab === "api" ? <Api /> : tab === "sync" ? <Sync /> : <Data />}
       </div>
     </>
   );
@@ -54,6 +54,36 @@ function General() {
 
 const subscribe = () => () => undefined;
 const useOrigin = () => useSyncExternalStore(subscribe, () => window.location.origin, () => "");
+
+function Connections() {
+  const { data: wallets } = useApi<{ items: { id: string; label: string | null; last_synced_at: string | null; last_sync_status: string | null; last_sync_error: string | null }[] }>("/wallets");
+  const { data: runs } = useApi<{ items: { started_at: string | null; source: string | null; status: string | null }[] }>("/sync/runs?limit=1");
+  const last = runs?.items[0];
+  const troubled = wallets?.items.filter((w) => w.last_sync_status && w.last_sync_status !== "ok") ?? [];
+  return (
+    <>
+      <Card>
+        <CardHead title="How data arrives" sub="Tidewater does not link a bank. These are the ways a ledger gets filled." />
+        <ul className="space-y-3 text-sm">
+          <li><span className="font-medium">REST API and MCP.</span> <span className="text-muted">A script or assistant pushes accounts, balances and transactions.</span></li>
+          <li><span className="font-medium">CSV import.</span> <span className="text-muted">A bank, card, or Copilot export, on the Data tab.</span></li>
+          <li><span className="font-medium">DuckDB push.</span> <span className="text-muted">The daily sync posts to /api/v1/sync/batch and /api/v1/sync/balances.</span></li>
+          <li><span className="font-medium">Crypto wallets.</span> <span className="text-muted">Public addresses sync on the Wallets tab and through /api/v1/wallets/sync.</span></li>
+        </ul>
+      </Card>
+      <Card>
+        <CardHead title="Last sync" sub={last ? `${last.source ?? "Unknown"} · ${last.status ?? "unknown"}` : "Nothing has synced yet"} />
+        {troubled.length === 0 ? <p className="text-sm text-muted">{wallets?.items.length ? "Every wallet synced cleanly." : "No wallets are tracked."}</p> : (
+          <ul className="space-y-2 text-sm">
+            {troubled.map((w) => (
+              <li key={w.id}><Badge tone="warn">{w.last_sync_status}</Badge> <span className="font-medium">{w.label || "Wallet"}</span> <span className="text-muted">{w.last_sync_error}</span></li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
+  );
+}
 
 function Api() {
   const origin = useOrigin();

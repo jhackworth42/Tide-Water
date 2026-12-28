@@ -88,9 +88,9 @@ function shape({ prev_balance, ...r }: Row, today: string): Account {
   };
 }
 
-export async function listAccounts(opts: { kind?: Kind; include_inactive?: boolean } = {}): Promise<Account[]> {
+export async function listAccounts(opts: { kind?: Kind; include_inactive?: boolean; since?: string } = {}): Promise<Account[]> {
   const today = await getToday();
-  const rows = await sql<Row>(`${SELECT} order by a.institution nulls last, a.account_name`, [addDays(today, -30)]);
+  const rows = await sql<Row>(`${SELECT} order by a.institution nulls last, a.account_name`, [opts.since ?? addDays(today, -30)]);
   return rows
     .map((r) => shape(r, today))
     .filter((a) => (opts.include_inactive || a.active) && (!opts.kind || a.kind === opts.kind))

@@ -9,6 +9,7 @@ import { Button, Card, CardHead, cn, Empty, Field, FormFooter, IconButton, Input
 import { qs, send, useApi } from "@/lib/api";
 import { addMonths, formatMonth, monthEnd } from "@/lib/dates";
 import { money, money0 } from "@/lib/format";
+import { groupBy } from "@/lib/group";
 import { useCategories, useQuery, useToday } from "@/lib/hooks";
 import type { BudgetLine } from "@/server/budgets";
 
@@ -19,6 +20,7 @@ export default function BudgetsPage() {
   const [params, setQuery] = useQuery();
   const month = params.get("month") ?? today?.slice(0, 7);
   const { data, error, mutate } = useApi<Budget>(month ? `/budgets?month=${month}` : null);
+  const { data: suggestions } = useApi<{ items: { category_id: string; name: string; suggested: number; icon: string; color: string }[] }>("/budgets/suggestions");
   const [edit, setEdit] = useState<Edit | null>(null);
   if (!data || !month) return <Loading error={error} retry={() => mutate()} />;
 
@@ -52,6 +54,21 @@ export default function BudgetsPage() {
           <Lines title="Flexible" sub="Paced through the month" lines={flexible} data={data} onEdit={(l) => open(l, true)} />
           <Lines title="Fixed" sub="Bills that land on their own dates" lines={fixed} data={data} onEdit={(l) => open(l, true)} />
         </div>
+      )}
+      {suggestions && suggestions.items.length > 0 && (
+        <Card className="mt-4">
+          <CardHead title="Suggested from recent spending" sub="Average of the last three months" />
+          <ul className="-mb-2">
+            {suggestions.items.slice(0, 8).map((s) => (
+              <li key={s.category_id} className="flex items-center gap-3 border-t py-2.5 text-sm">
+                <CategoryIcon icon={s.icon} color={s.color} size="sm" />
+                <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                <span className="font-medium">{money0(s.suggested)}</span>
+                <Button size="sm" onClick={() => setEdit({ category_id: s.category_id, amount: String(Math.ceil(s.suggested)), rollover: false, exists: false })}>Use</Button>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
       {data.unbudgeted.length > 0 && (
         <Card className="mt-4">
@@ -87,7 +104,14 @@ function Lines({ title, sub, lines, data, onEdit }: { title: string; sub: string
     <Card>
       <CardHead title={title} sub={sub} action={<span className="whitespace-nowrap text-sm text-muted"><span className="font-medium text-text">{money0(spent)}</span> of {money0(available)}</span>} />
       <ul className="space-y-1">
-        {lines.map((l) => (
+        {[...groupBy(lines, (l) => l.group_name)].map(([group, groupLines]) => (
+          <li key={group}>
+            <p className="flex justify-between px-1 pt-3 text-[13px] text-muted">
+              <span>{group}</span>
+              <span>{money0(groupLines.reduce((s, l) => s + l.spent, 0))} of {money0(groupLines.reduce((s, l) => s + l.available, 0))}</span>
+            </p>
+            <ul>
+              {groupLines.map((l) => (
           <li key={l.category_id}>
             <button type="button" onClick={() => onEdit(l)} aria-label={`Edit the ${l.name} budget`} className="-mx-2 block w-[calc(100%+1rem)] rounded-xl px-2 py-2.5 text-left hover:bg-raised/60">
               <span className="flex items-center gap-3">
@@ -105,6 +129,9 @@ function Lines({ title, sub, lines, data, onEdit }: { title: string; sub: string
                 </span>
               </span>
             </button>
+          </li>
+              ))}
+            </ul>
           </li>
         ))}
       </ul>

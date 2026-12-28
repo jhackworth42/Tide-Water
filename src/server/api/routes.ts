@@ -1,15 +1,16 @@
 import { z } from "zod";
-import { monthStart } from "@/lib/dates";
+import { monthStart, rangeStart } from "@/lib/dates";
 import * as accounts from "../accounts";
 import { ask, EXAMPLES } from "../ask";
 import type { Caller } from "../auth";
 import * as budgets from "../budgets";
-import { monthlyCashFlow, spendingByCategory, topMerchants } from "../cashflow";
+import { flowBetween, monthlyCashFlow, spendingByCategory, topMerchants } from "../cashflow";
 import * as categories from "../categories";
 import * as credits from "../credits";
 import { badRequest } from "../errors";
 import { exportTable, exportTransactions, EXPORTS, type ExportTable } from "../export";
 import { getInsights } from "../insights";
+import * as goals from "../goals";
 import * as investments from "../investments";
 import { getNetWorth } from "../networth";
 import { getOverview } from "../overview";
@@ -58,20 +59,22 @@ route({ method: "GET", path: "/overview", tag: "Analytics", summary: "Everything
 route({ method: "GET", path: "/net-worth", tag: "Analytics", summary: "Net worth, its history and totals by account group",
   query: rangeQuery, handler: ({ query }) => getNetWorth(query.range ?? "6M") });
 route({ method: "GET", path: "/analytics/cash-flow", tag: "Analytics", summary: "Income, spending and savings rate by month",
-  query: z.object({ months: s.int(1, 60).optional() }),
-  handler: async ({ query }) => ({ months: await monthlyCashFlow(query.months ?? 12) }) });
+  query: z.object({ months: s.int(1, 60).optional(), include_excluded: s.flag.optional() }),
+  handler: async ({ query }) => ({ months: await monthlyCashFlow(query.months ?? 12, query.include_excluded ?? false) }) });
 route({ method: "GET", path: "/analytics/spending", tag: "Analytics",
   summary: "Spending by category and merchant, next to the period before",
-  query: z.object({ from: s.date.optional(), to: s.date.optional(), category_id: s.id.optional() }),
+  query: z.object({ from: s.date.optional(), to: s.date.optional(), category_id: s.id.optional(), include_excluded: s.flag.optional() }),
   handler: async ({ query }) => {
     const today = await getToday();
     const from = query.from ?? monthStart(today);
     const to = query.to ?? today;
     if (from > to) throw badRequest("from is after to");
-    const [spending, merchants] = await Promise.all([
-      spendingByCategory(from, to), topMerchants(from, to, { category_id: query.category_id, limit: 15 }),
+    const [spending, merchants, flow] = await Promise.all([
+      spendingByCategory(from, to, undefined, query.include_excluded ?? false),
+      topMerchants(from, to, { category_id: query.category_id, limit: 15, include_excluded: query.include_excluded ?? false }),
+      flowBetween(from, to, query.include_excluded ?? false),
     ]);
-    return { ...spending, merchants };
+    return { ...spending, merchants, income: flow.income, net: flow.net, excluded_spending: flow.excluded_spending };
   } });
 route({ method: "GET", path: "/insights", tag: "Analytics",
   summary: "Spending anomalies, subscription changes, unused credits and savings", handler: () => getInsights() });
@@ -83,8 +86,13 @@ route({ method: "GET", path: "/ask/examples", tag: "Analytics", summary: "Questi
 /* ---- accounts ---- */
 
 route({ method: "GET", path: "/accounts", tag: "Accounts", summary: "List accounts with balances",
-  query: z.object({ kind: z.enum(accounts.KINDS).optional(), include_inactive: s.flag.optional() }),
-  handler: async ({ query }) => ({ items: await accounts.listAccounts(query) }) });
+  query: z.object({ kind: z.enum(accounts.KINDS).optional(), include_inactive: s.flag.optional(), range: s.range.optional() }),
+  handler: async ({ query }) => {
+    const today = await getToday();
+    const since = query.range ? (rangeStart(query.range, today) ?? "0001-01-01") : undefined;
+    const items = await accounts.listAccounts({ kind: query.kind, include_inactive: query.include_inactive, since });
+    return { items: query.range ? items.map((a) => ({ ...a, change: a.change_30d, change_range: query.range })) : items };
+  } });
 route({ method: "POST", path: "/accounts", tag: "Accounts", summary: "Add an account", body: s.accountCreate,
   handler: ({ body }) => accounts.createAccount(body) });
 route({ method: "GET", path: "/accounts/{account_id}", tag: "Accounts", summary: "One account with its balance history",
@@ -175,6 +183,8 @@ route({ method: "POST", path: "/rules/{rule_id}/apply", tag: "Rules", summary: "
 
 route({ method: "GET", path: "/budgets", tag: "Budgets", summary: "Budget status for a month",
   query: z.object({ month: s.month.optional() }), handler: ({ query }) => budgets.getBudgetStatus(query.month) });
+route({ method: "GET", path: "/budgets/suggestions", tag: "Budgets", summary: "Suggested monthly amounts from recent spending",
+  handler: () => budgets.suggestBudgets() });
 route({ method: "PUT", path: "/budgets", tag: "Budgets", summary: "Set a category's budget", body: s.budgetBody,
   handler: ({ body }) => budgets.setBudget(body) });
 route({ method: "DELETE", path: "/budgets/{category_id}", tag: "Budgets", summary: "Remove a category's budget from a month on",
@@ -188,6 +198,8 @@ route({ method: "GET", path: "/recurring/upcoming", tag: "Recurring", summary: "
   handler: async ({ query }) => ({ items: recurring.upcomingFrom(await recurring.listRecurring("active"), query.days ?? 30) }) });
 route({ method: "GET", path: "/recurring/suggestions", tag: "Recurring", summary: "Repeating charges that are not tracked yet",
   handler: async () => ({ items: await recurring.detectRecurring() }) });
+route({ method: "GET", path: "/recurring/month", tag: "Recurring", summary: "Paid, still due, and price changes for this month",
+  handler: () => recurring.recurringMonth() });
 route({ method: "POST", path: "/recurring", tag: "Recurring", summary: "Track a recurring item", body: s.recurringCreate,
   handler: ({ body }) => recurring.saveRecurring(null, body) });
 route({ method: "GET", path: "/recurring/{recurring_id}", tag: "Recurring", summary: "One recurring item",
@@ -211,7 +223,24 @@ route({ method: "DELETE", path: "/card-credits/{credit_id}", tag: "Card credits"
 /* ---- investments ---- */
 
 route({ method: "GET", path: "/investments", tag: "Investments", summary: "Portfolio value, gains and allocation",
-  query: rangeQuery, handler: ({ query }) => investments.getPortfolio(query.range ?? "6M") });
+  query: z.object({ range: s.range.optional(), account_id: s.id.optional(), benchmark: z.enum(["VOO", "VTI", "VXUS", "BND", "EEM", "QQQ", "VNQ", "EFA", "BTC", "ETH"]).optional() }),
+  handler: ({ query }) => investments.getPortfolio(query.range ?? "6M", { account_id: query.account_id, benchmark: query.benchmark }) });
+route({ method: "GET", path: "/goals", tag: "Goals", summary: "Savings goals and progress", handler: () => goals.listGoals() });
+route({ method: "POST", path: "/goals", tag: "Goals", summary: "Create a savings goal",
+  body: z.object({
+    name: z.string().trim().min(1).max(80), target_amount: z.number().positive(), saved_amount: z.number().min(0).optional(),
+    target_date: s.date.nullable().optional(), account_id: s.id.nullable().optional(), notes: z.string().max(500).nullable().optional(),
+  }),
+  handler: ({ body }) => goals.saveGoal(null, body) });
+route({ method: "PATCH", path: "/goals/{goal_id}", tag: "Goals", summary: "Edit a savings goal",
+  body: z.object({
+    name: z.string().trim().min(1).max(80).optional(), target_amount: z.number().positive().optional(), saved_amount: z.number().min(0).optional(),
+    target_date: s.date.nullable().optional(), account_id: s.id.nullable().optional(),
+    status: z.enum(["active", "ready", "archived"]).optional(), notes: z.string().max(500).nullable().optional(),
+  }),
+  handler: ({ params, body }) => goals.saveGoal(params.goal_id, body) });
+route({ method: "DELETE", path: "/goals/{goal_id}", tag: "Goals", summary: "Delete a savings goal",
+  handler: ({ params }) => goals.deleteGoal(params.goal_id) });
 route({ method: "GET", path: "/holdings", tag: "Investments", summary: "Latest positions in every account",
   query: z.object({ account_id: s.id.optional(), asset_class: z.string().max(100).optional() }),
   handler: async ({ query }) => ({ items: await investments.getHoldings(query) }) });

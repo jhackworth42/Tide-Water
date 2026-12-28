@@ -87,7 +87,7 @@ export default function AccountPage() {
           {a.kind === "credit" && a.credit_limit !== null && (
             <div className="mb-4 border-b pb-4">
               <div className="mb-2 flex justify-between text-sm"><span className="text-muted">Limit used</span><span className="font-medium">{percent(a.utilization, 0)} of {money(a.credit_limit)}</span></div>
-              <Progress value={a.utilization ?? 0} color={(a.utilization ?? 0) > 0.3 ? "var(--warn)" : "var(--good)"} label="Limit used" />
+              <Progress value={a.utilization ?? 0} color={(a.utilization ?? 0) <= 0.33 ? "var(--good)" : (a.utilization ?? 0) > 0.7 ? "var(--bad)" : "var(--warn)"} label="Limit used" />
             </div>
           )}
           <dl className="space-y-2.5 text-sm">

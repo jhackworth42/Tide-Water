@@ -1,6 +1,6 @@
 import {
   ArrowRightLeft, ChartNoAxesColumn, CreditCard, LayoutDashboard, Lightbulb, ListChecks, PiggyBank, Repeat,
-  Settings as SettingsIcon, TrendingUp, Wallet, type LucideIcon,
+  Settings as SettingsIcon, Target, TrendingUp, Wallet, type LucideIcon,
 } from "lucide-react";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon };
@@ -13,6 +13,7 @@ export const NAV: NavItem[] = [
   { href: "/cards", label: "Cards & credits", icon: CreditCard },
   { href: "/investments", label: "Investments", icon: TrendingUp },
   { href: "/recurring", label: "Recurring", icon: Repeat },
+  { href: "/goals", label: "Goals", icon: Target },
   { href: "/insights", label: "Insights", icon: Lightbulb },
   { href: "/rules", label: "Rules & categories", icon: ListChecks },
   { href: "/settings", label: "Settings", icon: SettingsIcon },

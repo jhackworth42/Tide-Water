@@ -158,6 +158,14 @@ function Filters({ params, setQuery, filtered, reviewing }: {
       >
         Needs review
       </button>
+      <button
+        type="button"
+        aria-pressed={params.get("reviewed") === "true"}
+        onClick={() => setQuery({ reviewed: params.get("reviewed") === "true" ? null : "true" })}
+        className={cn("h-8 rounded-lg border bg-surface px-2.5 text-[13px] font-medium text-muted hover:text-text", params.get("reviewed") === "true" && "border-accent bg-accent/12 text-text")}
+      >
+        Reviewed
+      </button>
       <DateFilter from={params.get("from") ?? ""} to={params.get("to") ?? ""} onChange={(from, to) => setQuery({ from, to })} />
       <MultiSelect label="Accounts" value={list("account_id")} onChange={(v) => setQuery({ account_id: v.join(",") })}
         options={accounts.map((a) => ({ value: a.account_id, label: a.name, hint: a.last4 ?? undefined }))} />

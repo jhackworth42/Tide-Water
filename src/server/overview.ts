@@ -1,6 +1,6 @@
-import { monthEnd, monthStart, type Range } from "@/lib/dates";
+import { addMonths, monthStart, type Range } from "@/lib/dates";
 import { getBudgetStatus } from "./budgets";
-import { flowBetween } from "./cashflow";
+import { flowBetween, spendingPace } from "./cashflow";
 import { listCardCredits } from "./credits";
 import { getPortfolio } from "./investments";
 import { getNetWorth } from "./networth";
@@ -12,17 +12,25 @@ export async function getOverview(range: Range) {
   const today = await getToday();
   const [net_worth, cash_flow, budget, recurring, review, portfolio, credits] = await Promise.all([
     getNetWorth(range),
-    flowBetween(monthStart(today), monthEnd(today)),
+    flowBetween(monthStart(today), today),
     getBudgetStatus(),
     listRecurring("active"),
     listTransactions({ reviewed: false, limit: 6 }),
     getPortfolio("1M"),
     listCardCredits(),
   ]);
+  const previousStart = addMonths(monthStart(today), -1);
+  const [previous, pace] = await Promise.all([
+    flowBetween(previousStart, addMonths(today, -1)),
+    spendingPace(budget.total_budget).then((pace) => ({ ...pace, guide: pace.guide.slice(0, pace.points.length) })),
+  ]);
   return {
     as_of: today,
     net_worth,
     cash_flow,
+    previous_cash_flow: previous,
+    spending: pace,
+    free_to_spend: budget.total_budget > 0 ? budget.remaining : null,
     budget: { ...budget, budgeted: [...budget.budgeted].filter((l) => !l.is_fixed).sort((a, b) => b.progress - a.progress).slice(0, 3) },
     upcoming: upcomingFrom(recurring, 21).filter((u) => u.item_type !== "income").slice(0, 6),
     review,

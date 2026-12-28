@@ -1,12 +1,11 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { CategoryIcon } from "@/components/icons";
 import { AccountSelect, CategoryField } from "@/components/pickers";
 import { Badge, Button, Card, CardHead, cn, DeleteButton, Empty, Field, FormFooter, Input, Loading, Modal, PageHead, Segmented, Select, Stat, Textarea } from "@/components/ui";
-import { qs, send, useApi } from "@/lib/api";
+import { send, useApi } from "@/lib/api";
 import { diffDays, formatShort, formatWeekday } from "@/lib/dates";
 import { money, money0 } from "@/lib/format";
 import { groupBy } from "@/lib/group";
@@ -23,6 +22,11 @@ export default function RecurringPage() {
   const { data, error, mutate } = useApi<Awaited<ReturnType<typeof getRecurring>>>("/recurring");
   const { data: upcoming } = useApi<{ items: Upcoming[] }>("/recurring/upcoming?days=30");
   const { data: found } = useApi<{ items: RecurringSuggestion[] }>("/recurring/suggestions");
+  const { data: month } = useApi<{
+    paid: { recurring_id: string; name: string; amount: number | null; date: string | null }[];
+    due: { recurring_id: string; name: string; amount: number; date: string }[];
+    price_changes: { recurring_id: string; name: string; previous: number | null; current: number | null; change: number }[];
+  }>("/recurring/month");
   const [show, setShow] = useStored<"active" | "all">("recurring-shown", "active");
   const [draft, setDraft] = useState<Draft | null>(null);
   if (!data) return <Loading error={error} retry={() => mutate()} />;
@@ -42,11 +46,30 @@ export default function RecurringPage() {
           <Stat label="Income a month" value={money0(t.income_monthly)} tone="good" />
         </dl>
       </Card>
+      {month && (month.paid.length > 0 || month.due.length > 0 || month.price_changes.length > 0) && (
+        <Card className="mt-4">
+          <CardHead title="This month" sub={`${money0(month.paid.reduce((s, i) => s + (i.amount ?? 0), 0))} paid, ${money0(month.due.reduce((s, i) => s + i.amount, 0))} still due`} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <MonthList title="Paid" items={month.paid.map((i) => ({ ...i, amount: i.amount ?? 0 }))} />
+            <MonthList title="Still due" items={month.due} />
+          </div>
+          {month.price_changes.length > 0 && (
+            <ul className="mt-3 border-t pt-3 text-sm">
+              {month.price_changes.map((c) => (
+                <li key={c.recurring_id} className="flex justify-between gap-3 py-1">
+                  <span className="truncate">{c.name}</span>
+                  <span className={c.change > 0 ? "text-warn" : "text-good"}>{money(c.previous)} → {money(c.current)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
       {found && found.items.length > 0 && (
         <Card className="mt-4">
           <CardHead title="Looks recurring" sub="Steady charges you aren't tracking yet" />
           <ul className="-mb-2">
-            {found.items.slice(0, 5).map((s) => (
+            {found.items.map((s) => (
               <li key={`${s.name}|${s.account_id}`} className="flex items-center gap-3 border-t py-2.5 text-sm">
                 <span className="min-w-0 flex-1"><span className="block truncate font-medium">{s.name}</span><span className="text-[13px] text-muted">{CADENCE[s.cadence]}, seen {s.occurrences} times</span></span>
                 <span className="font-medium">{money(s.amount)}</span>
@@ -81,6 +104,24 @@ export default function RecurringPage() {
         {draft && <RecurringForm draft={draft} onClose={() => setDraft(null)} />}
       </Modal>
     </>
+  );
+}
+
+function MonthList({ title, items }: { title: string; items: { recurring_id: string; name: string; amount: number; date: string | null }[] }) {
+  return (
+    <div>
+      <p className="mb-1 text-[13px] font-medium text-muted">{title}</p>
+      {items.length === 0 ? <p className="text-sm text-muted">None</p> : (
+        <ul className="space-y-1 text-sm">
+          {items.map((i) => (
+            <li key={i.recurring_id} className="flex justify-between gap-3">
+              <span className="truncate">{i.name}{i.date ? <span className="text-muted"> · {formatShort(i.date)}</span> : null}</span>
+              <span className="font-medium">{money(i.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -134,6 +175,25 @@ function Timeline({ items }: { items: Upcoming[] }) {
   );
 }
 
+function Payments({ id }: { id: string }) {
+  const { data } = useApi<{ payments: { transaction_id: string; txn_date: string; merchant: string; amount: number }[] }>(`/recurring/${encodeURIComponent(id)}`);
+  if (!data) return null;
+  if (data.payments.length === 0) return <p className="text-sm text-muted">No matched payments yet.</p>;
+  return (
+    <div>
+      <p className="mb-1 text-[13px] font-medium text-muted">Matched payments</p>
+      <ul className="rounded-lg border">
+        {data.payments.map((p) => (
+          <li key={p.transaction_id} className="flex justify-between gap-3 border-b px-3 py-2 text-sm last:border-0">
+            <span className="min-w-0 truncate">{formatShort(p.txn_date)} · {p.merchant}</span>
+            <span className="font-medium">{money(Math.abs(p.amount))}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function RecurringForm({ draft: d, onClose }: { draft: Draft; onClose: () => void }) {
   const today = useToday();
   const [form, setForm] = useState({
@@ -165,7 +225,7 @@ function RecurringForm({ draft: d, onClose }: { draft: Draft; onClose: () => voi
       <div><p className="mb-1 text-[13px] font-medium text-muted">Category</p><CategoryField value={form.category_id} onChange={(category_id) => set({ category_id })} /></div>
       <Field label="Matches transactions containing" hint="Matching payments are linked, and move the due date along."><Input value={form.merchant_match} placeholder={form.name || "Same as the name"} onChange={(e) => set({ merchant_match: e.target.value })} /></Field>
       <Field label="Notes"><Textarea className="min-h-16" value={form.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
-      {d.recurring_id && <Link href={`/transactions${qs({ search: form.merchant_match || form.name })}`} className="inline-block text-sm font-medium text-accent hover:underline">See past payments</Link>}
+      {d.recurring_id && <Payments id={d.recurring_id} />}
       <FormFooter onClose={onClose} busy={busy} disabled={!form.name.trim() || form.amount === "" || Number.isNaN(Number(form.amount))}>
         {d.recurring_id && <DeleteButton label="Stop tracking" onDelete={async () => { onClose(); await send("DELETE", `/recurring/${d.recurring_id}`, undefined, "No longer tracked"); }} />}
       </FormFooter>

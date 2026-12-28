@@ -33,15 +33,20 @@ function ticks(min: number, max: number, count = 4): number[] {
 
 export type Point = { label: string; value: number };
 
-export function AreaChart({ points, height = 220, onHover, describe, color = "var(--accent)" }: {
+export function AreaChart({ points, height = 220, onHover, describe, color = "var(--accent)", compare, guide, format = moneyCompact }: {
   points: Point[]; height?: number; onHover?: (index: number | null) => void; describe: string; color?: string;
+  /** A second line on the same scale, such as a benchmark. */
+  compare?: Point[];
+  /** A dashed reference, such as an even spending pace. */
+  guide?: Point[];
+  format?: (n: number) => string;
 }) {
   const [ref, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
   const id = useId();
-  const values = points.map((p) => p.value);
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
+  const values = [...points, ...(compare ?? []), ...(guide ?? [])].map((p) => p.value);
+  const lo = values.length ? Math.min(...values) : 0;
+  const hi = values.length ? Math.max(...values) : 1;
   const pad = (hi - lo) * 0.12 || Math.abs(hi) * 0.05 || 1;
   const [min, max] = [lo - pad, hi + pad];
   const top = 8;
@@ -49,7 +54,8 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
   const plot = Math.max(0, width - GUTTER);
   const x = (i: number) => (points.length < 2 ? plot / 2 : (i / (points.length - 1)) * plot);
   const y = (v: number) => bottom - ((v - min) / (max - min)) * (bottom - top);
-  const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join("");
+  const pathOf = (series: Point[]) => series.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join("");
+  const line = pathOf(points);
 
   const hover = (i: number | null) => {
     setAt(i);
@@ -62,6 +68,7 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
 
   return (
     <div ref={ref} className="relative w-full select-none" style={{ height }}>
+      {width > 0 && points.length === 0 && <p className="flex h-full items-center justify-center text-sm text-muted">Nothing to chart yet.</p>}
       {width > 0 && points.length > 0 && (
         <svg
           width={width}
@@ -90,11 +97,13 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
           {ticks(min, max).map((t) => (
             <g key={t}>
               <line x1={0} x2={plot} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeDasharray="2 4" />
-              <text x={width} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">{moneyCompact(t)}</text>
+              <text x={width} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">{format(t)}</text>
             </g>
           ))}
           <path d={`${line}L${x(points.length - 1)},${bottom}L${x(0)},${bottom}Z`} fill={`url(#${id})`} />
           <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          {guide && guide.length > 1 && <path d={pathOf(guide)} fill="none" stroke="var(--muted)" strokeWidth={1.5} strokeDasharray="4 4" />}
+          {compare && compare.length > 1 && <path d={pathOf(compare)} fill="none" stroke="var(--warn)" strokeWidth={1.75} strokeLinejoin="round" />}
           {labels.map((i, n) => (
             <text key={n} x={x(i)} y={height - 6} fontSize={11} fill="var(--muted)" textAnchor={n === 0 ? "start" : n === labels.length - 1 ? "end" : "middle"}>
               {points[i].label}

@@ -173,6 +173,33 @@ export async function setBudget(input: {
   return getBudgetStatus(month);
 }
 
+/** Average monthly spend over the last three full months, for categories with no budget yet. */
+export async function suggestBudgets() {
+  const today = await getToday();
+  const month = monthStart(today);
+  const from = addMonths(month, -3);
+  const to = addMonths(month, -1);
+  const rows = await sql<{ category_id: string; spent: number }>(
+    `select category_id, -sum(amount) / 3 as spent from transaction_lines
+     where line_kind = 'expense' and not excluded and category_id is not null and txn_date >= $1 and txn_date < $2
+     group by category_id having sum(amount) < 0`,
+    [from, month],
+  );
+  const status = await getBudgetStatus(month);
+  const taken = new Set(status.budgeted.map((l) => l.category_id));
+  const categories = await listCategories();
+  return {
+    items: rows
+      .filter((r) => !taken.has(r.category_id))
+      .map((r) => {
+        const c = categories.find((x) => x.category_id === r.category_id);
+        return { category_id: r.category_id, name: c?.name ?? r.category_id, suggested: round2(r.spent), icon: c?.icon ?? "circle", color: c?.color ?? "#8b95a7" };
+      })
+      .sort((a, b) => b.suggested - a.suggested),
+    from: to,
+  };
+}
+
 export async function deleteBudget(categoryId: string, month?: string) {
   const [row] = await sql("select 1 from budgets where category_id = $1 limit 1", [categoryId]);
   if (!row) throw notFound("Budget");

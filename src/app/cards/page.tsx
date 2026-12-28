@@ -58,7 +58,7 @@ export default function CardsPage() {
                     <span className="mt-4 block text-2xl font-semibold tracking-tight">{money(c.balance)}</span>
                     {c.credit_limit !== null && (
                       <>
-                        <Progress className="mt-3 h-1.5" value={c.utilization ?? 0} color={(c.utilization ?? 0) > 0.3 ? "var(--warn)" : "var(--good)"} label={`${c.name} limit used`} />
+                        <Progress className="mt-3 h-1.5" value={c.utilization ?? 0} color={(c.utilization ?? 0) <= 0.33 ? "var(--good)" : (c.utilization ?? 0) > 0.7 ? "var(--bad)" : "var(--warn)"} label={`${c.name} limit used`} />
                         <span className="mt-1.5 block text-[13px] text-muted">{percent(c.utilization, 0)} of {money0(c.credit_limit)}</span>
                       </>
                     )}

@@ -7,6 +7,7 @@ import { qs, send, useApi } from "@/lib/api";
 import { formatFull, formatShort } from "@/lib/dates";
 import { money, signed } from "@/lib/format";
 import { useCategories, useToday } from "@/lib/hooks";
+import type { RecurringItem } from "@/server/recurring";
 import type { Transaction } from "@/server/transactions";
 import { CategoryIcon } from "./icons";
 import { AccountSelect, CategoryField, CategoryMenu, TagInput } from "./pickers";
@@ -96,7 +97,12 @@ function Editor({ t, onClose }: { t: Transaction; onClose: () => void }) {
       <Field label="Name">
         <Input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== t.merchant && save({ merchant: name.trim() })} />
       </Field>
+      <Field label="Date">
+        <Input type="date" value={t.txn_date} onChange={(e) => e.target.value && e.target.value !== t.txn_date && save({ txn_date: e.target.value })} />
+      </Field>
       {t.merchant_raw && <p className="-mt-2 break-words text-xs text-muted">Bank description: {t.merchant_raw}</p>}
+      <RecurringPick t={t} />
+      <Similar t={t} />
 
       {splitting ? (
         <SplitEditor t={t} onDone={() => setSplitting(false)} />
@@ -179,6 +185,7 @@ function SplitEditor({ t, onDone }: { t: Transaction; onDone: () => void }) {
           <Input aria-label={`Part ${i + 1} amount`} inputMode="decimal" className="w-24 text-right" value={p.amount} placeholder={left > 0 ? left.toFixed(2) : "0.00"}
             onChange={(e) => edit(i, { amount: e.target.value.replace(/[^\d.]/g, "") })}
             onFocus={() => p.amount === "" && left > 0 && edit(i, { amount: left.toFixed(2) })} />
+          <Input aria-label={`Part ${i + 1} note`} className="w-28" value={p.notes} placeholder="Note" onChange={(e) => edit(i, { notes: e.target.value })} />
           {parts.length > 2 && <IconButton label={`Remove part ${i + 1}`} onClick={() => setParts(parts.filter((_, n) => n !== i))}><Trash2 className="size-4" /></IconButton>}
         </div>
       ))}
@@ -244,5 +251,39 @@ function NewTransaction({ onClose, accountId }: { onClose: () => void; accountId
         <Button type="submit" tone="accent" busy={busy} disabled={!form.account_id || !form.merchant.trim() || !(amount > 0)}>Add transaction</Button>
       </div>
     </form>
+  );
+}
+
+function RecurringPick({ t }: { t: Transaction }) {
+  const { data } = useApi<{ items: RecurringItem[] }>("/recurring");
+  const items = data?.items.filter((i) => i.status === "active") ?? [];
+  return (
+    <Field label="Recurring">
+      <Select aria-label="Recurring" value={t.recurring_id ?? ""} onChange={(e) => patchTransaction(t.transaction_id, { recurring_id: e.target.value || null })}>
+        <option value="">Not recurring</option>
+        {items.map((i) => <option key={i.recurring_id} value={i.recurring_id}>{i.name}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
+function Similar({ t }: { t: Transaction }) {
+  const { data } = useApi<{ items: Transaction[]; total: number }>(`/transactions${qs({ search: t.merchant, limit: "30" })}`);
+  const items = (data?.items ?? []).filter((x) => x.merchant === t.merchant && x.transaction_id !== t.transaction_id).slice(0, 5);
+  const month = t.txn_date.slice(0, 7);
+  const spent = (data?.items ?? []).filter((x) => x.merchant === t.merchant && x.txn_date.startsWith(month) && x.amount < 0).reduce((s, x) => s + -x.amount, 0);
+  if (!data || items.length === 0) return null;
+  return (
+    <div>
+      <p className="mb-1 text-[13px] font-medium text-muted">Similar · {money(spent)} this month</p>
+      <ul className="rounded-lg border">
+        {items.map((x) => (
+          <li key={x.transaction_id} className="flex items-center justify-between gap-3 border-b px-3 py-2 text-sm last:border-0">
+            <span className="text-muted">{formatShort(x.txn_date)}</span>
+            <Amount value={x.amount} />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

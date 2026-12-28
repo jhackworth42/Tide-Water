@@ -1,8 +1,22 @@
 import type { Range } from "@/lib/dates";
 import { listAccounts } from "./accounts";
+import { BENCHMARKS, benchmarkCloses, indexTo, type BenchmarkId } from "./benchmarks";
 import { sql } from "./db";
 import { balanceSeries } from "./networth";
 import { round2 } from "./settings";
+
+async function accountPoints(accountId: string, dates: string[]) {
+  const rows = await sql<{ balance_date: string; balance: number }>(
+    "select balance_date, balance from balance_history where account_id = $1 order by balance_date",
+    [accountId],
+  );
+  let i = 0;
+  let last = 0;
+  return dates.map((date) => {
+    for (; i < rows.length && rows[i].balance_date <= date; i++) last = rows[i].balance;
+    return { date, net: last, assets: last, liabilities: 0 };
+  });
+}
 
 export type Holding = {
   asset: string;
@@ -90,22 +104,38 @@ function allocate(rows: { key: string; label: string; value: number }[]): Slice[
     .sort((a, b) => b.value - a.value);
 }
 
-export async function getPortfolio(range: Range = "6M") {
-  const [holdings, accounts, { points, today }] = await Promise.all([
-    getHoldings(),
+export async function getPortfolio(range: Range = "6M", opts: { account_id?: string; benchmark?: string } = {}) {
+  const [allHoldings, accounts, series] = await Promise.all([
+    getHoldings(opts.account_id ? { account_id: opts.account_id } : {}),
     listAccounts(),
     balanceSeries(range, ["investment", "crypto"]),
   ]);
-  const invested = accounts.filter((a) => a.kind === "investment" || a.kind === "crypto");
+  const holdings = allHoldings;
+  const today = series.today;
+  const invested = accounts.filter((a) => (a.kind === "investment" || a.kind === "crypto") && (!opts.account_id || a.account_id === opts.account_id));
+  const points = opts.account_id
+    ? await accountPoints(opts.account_id, series.points.map((p) => p.date))
+    : series.points;
   const total = round2(invested.reduce((s, a) => s + a.balance, 0));
   const withCost = holdings.filter((h) => h.cost_basis != null);
   const cost = round2(withCost.reduce((s, h) => s + (h.cost_basis ?? 0), 0));
   const gain = round2(withCost.reduce((s, h) => s + (h.gain ?? 0), 0));
   const held = holdings.reduce((s, h) => s + h.value, 0);
-  const change = round2(points[points.length - 1].net - points[0].net);
+  const first = points[0] ?? { date: today, net: 0 };
+  const last = points[points.length - 1] ?? first;
+  const change = round2(last.net - first.net);
   // Money an account holds beyond its listed positions, such as unswept cash.
   const rest = round2(total - held);
   const other = rest > 1 ? [{ key: "Not itemized", label: "Not itemized", value: rest }] : [];
+  const seriesPoints = points.map((p) => ({ date: p.date, value: p.net }));
+  const bench = BENCHMARKS.find((b) => b.id === opts.benchmark);
+  const closes = bench && seriesPoints.length ? await benchmarkCloses(bench.id as BenchmarkId, seriesPoints[0].date, today) : [];
+  const indexed = bench ? indexTo(seriesPoints, closes) : [];
+  const movers = holdings
+    .filter((h) => h.change != null && h.change !== 0)
+    .sort((a, b) => Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0))
+    .slice(0, 6)
+    .map((h) => ({ asset: h.asset, asset_name: h.asset_name, change: h.change, value: h.value, account_name: h.account_name }));
   return {
     as_of: today,
     range,
@@ -114,13 +144,21 @@ export async function getPortfolio(range: Range = "6M") {
     unrealized_gain: gain,
     unrealized_gain_pct: cost > 0 ? gain / cost : null,
     range_change: change,
-    range_change_pct: points[0].net > 0 ? change / points[0].net : null,
+    range_change_pct: first.net > 0 ? change / first.net : null,
     allocation: {
       by_class: allocate([...holdings.map((h) => ({ key: h.asset_class, label: h.asset_class, value: h.value })), ...other]),
       by_account: allocate(invested.map((a) => ({ key: a.account_id, label: a.name, value: a.balance }))),
       by_asset: allocate(holdings.map((h) => ({ key: h.asset, label: h.asset, value: h.value }))),
     },
-    points: points.map((p) => ({ date: p.date, value: p.net })),
+    points: seriesPoints,
+    movers,
+    benchmark: bench ? {
+      id: bench.id,
+      label: bench.label,
+      points: indexed,
+      change_pct: indexed.length > 1 ? indexed[indexed.length - 1].benchmark / 100 - 1 : null,
+      portfolio_pct: indexed.length > 1 ? indexed[indexed.length - 1].portfolio / 100 - 1 : null,
+    } : null,
   };
 }
 
