@@ -71,7 +71,8 @@ export async function handleApi(request: Request): Promise<Response> {
     const result = await route.handler({ query, body, params, caller } as never);
     if (route.csv) {
       const name = path.split("/").pop()!.replace("export", "transactions");
-      return new Response(result as string, {
+      // Streamed, because the host caps the size of a buffered response.
+      return new Response(new Blob([result as string]).stream(), {
         headers: { ...NO_STORE, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name.replace(/[^\w.-]/g, "")}"` },
       });
     }
