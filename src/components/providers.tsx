@@ -1,16 +1,15 @@
 "use client";
 
-import { ThemeProvider, useTheme } from "next-themes";
+import { ThemeProvider } from "next-themes";
 import { Toaster } from "sonner";
 
 function Toasts() {
-  const { resolvedTheme } = useTheme();
-  return <Toaster theme={resolvedTheme === "light" ? "light" : "dark"} position="top-center" richColors closeButton />;
+  return <Toaster theme="dark" position="top-center" richColors closeButton />;
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
+    <ThemeProvider attribute="class" forcedTheme="dark" disableTransitionOnChange>
       {children}
       <Toasts />
     </ThemeProvider>

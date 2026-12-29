@@ -91,8 +91,8 @@ export default function RecurringPage() {
           </ul>
         </Card>
       )}
-      <div className="mt-4 grid items-start gap-4 lg:grid-cols-5">
-        <div className="space-y-4 lg:col-span-3">
+      <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-5">
+        <div className="min-w-0 space-y-4 lg:col-span-3">
           {items.length === 0 && <Card><Empty title="Nothing here yet" action={<Button onClick={() => setDraft({})}>Add a bill</Button>}>No {show === "all" ? "" : show} recurring series in this view.</Empty></Card>}
           {TYPES.map(([type, label]) => {
             const list = items.filter((i) => i.item_type === type);
@@ -107,7 +107,7 @@ export default function RecurringPage() {
             );
           })}
         </div>
-        <Card className="lg:sticky lg:top-6 lg:col-span-2">
+        <Card className="min-w-0 lg:sticky lg:top-6 lg:col-span-2">
           <CardHead title="Next 30 days" sub={upcoming && <>{money0(upcoming.items.filter((u) => u.item_type !== "income").reduce((s, u) => s + u.amount, 0))} going out</>} />
           <Timeline items={upcoming?.items ?? []} />
         </Card>

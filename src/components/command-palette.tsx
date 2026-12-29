@@ -1,9 +1,8 @@
 "use client";
 
 import { Command } from "cmdk";
-import { MessageCircleQuestion, Moon, Search } from "lucide-react";
+import { MessageCircleQuestion, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
 import { Dialog } from "radix-ui";
 import { useDeferredValue, useState } from "react";
 import { qs, useApi } from "@/lib/api";
@@ -33,7 +32,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
 function Results({ onClose }: { onClose: () => void }) {
   const router = useRouter();
-  const { resolvedTheme, setTheme } = useTheme();
   const [text, setText] = useState("");
   const search = useDeferredValue(text.trim());
   const accounts = useAccounts();
@@ -109,18 +107,13 @@ function Results({ onClose }: { onClose: () => void }) {
             )}
           </Command.Group>
         )}
-        <Command.Group heading="Actions" className={group}>
-          {q.length > 2 && (
+        {q.length > 2 && (
+          <Command.Group heading="Actions" className={group}>
             <Command.Item value="ask" onSelect={() => go(`/insights${qs({ q: text.trim() })}`)} className={row}>
               <MessageCircleQuestion className="size-4.5 text-muted" /> Ask: “{text.trim()}”
             </Command.Item>
-          )}
-          {(!q || hit("Switch theme light dark mode")) && (
-            <Command.Item value="theme" onSelect={() => setTheme(resolvedTheme === "light" ? "dark" : "light")} className={row}>
-              <Moon className="size-4.5 text-muted" /> Switch to {resolvedTheme === "light" ? "dark" : "light"} mode
-            </Command.Item>
-          )}
-        </Command.Group>
+          </Command.Group>
+        )}
       </Command.List>
     </Command>
   );

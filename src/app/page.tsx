@@ -37,7 +37,7 @@ export default function OverviewPage() {
         <Segmented<OverviewLayout> label="Overview layout" value={layout} onChange={setLayout} options={[{ value: "classic", label: "Classic" }, { value: "flight", label: "Flight Deck" }]} />
       </PageHead>
       {layout === "flight" ? <FlightDeck data={data} range={range} onRange={setRange} /> : <>
-      <div className="grid gap-4 lg:grid-cols-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-6">
         <SpendingCard data={data} />
         {data.net_worth.groups.length === 0 ? <StartCard /> : <NetWorthCard data={data.net_worth} range={range} onRange={setRange} />}
         <BudgetCard budget={budget} free={data.free_to_spend} />
@@ -86,7 +86,7 @@ export default function OverviewPage() {
           )}
         </Card>
 
-        <div className="space-y-4 lg:col-span-2">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
           <Card>
             <CardHead title="Coming up" action={<More href="/recurring">All</More>} />
             {upcoming.length === 0 ? <p className="text-sm text-muted">Nothing due in the next three weeks.</p> : (

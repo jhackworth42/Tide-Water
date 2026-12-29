@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useTheme } from "next-themes";
-import { Ellipsis, Moon, Search, Sun } from "lucide-react";
+import { Ellipsis, Search } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { send, useApi } from "@/lib/api";
 import { useSettings, type DataStatus } from "@/lib/hooks";
@@ -14,16 +13,6 @@ import { Button, cn, Empty, IconButton, Modal } from "./ui";
 const TABS = [NAV[0], NAV[1], NAV[2], NAV[4]];
 
 const active = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
-
-export function ThemeButton() {
-  const { resolvedTheme, setTheme } = useTheme();
-  return (
-    <IconButton label="Switch between light and dark" onClick={() => setTheme(resolvedTheme === "light" ? "dark" : "light")}>
-      <Sun className="size-4.5 dark:hidden" />
-      <Moon className="hidden size-4.5 dark:block" />
-    </IconButton>
-  );
-}
 
 function Logo() {
   return (
@@ -108,7 +97,6 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="mt-auto flex items-center justify-between gap-2 px-2 pt-6">
           <span className="truncate text-sm text-muted">{settings?.viewer || "Signed in"}</span>
-          <ThemeButton />
         </div>
       </aside>
 
@@ -119,7 +107,6 @@ export function Shell({ children }: { children: ReactNode }) {
             <IconButton label="Search" onClick={() => setPalette(true)}>
               <Search className="size-5" />
             </IconButton>
-            <ThemeButton />
           </div>
         </div>
         {status?.has_sample && (
@@ -130,7 +117,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Link href="/settings?tab=data" className="font-medium underline underline-offset-2">Clear it when you&apos;re ready</Link>
           </div>
         )}
-        <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-14 md:pt-8">{children}</main>
+        <main id="main" className="mx-auto w-full min-w-0 max-w-6xl px-4 pb-28 pt-5 md:px-8 md:pb-14 md:pt-8">{children}</main>
       </div>
 
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 flex border-t bg-surface/97 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">

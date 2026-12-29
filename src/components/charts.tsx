@@ -69,7 +69,7 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
   const shown = at === null ? null : points[Math.min(at, points.length - 1)];
 
   return (
-    <div ref={ref} className="relative w-full select-none" style={{ height }}>
+    <div ref={ref} className="relative w-full min-w-0 select-none" style={{ height }}>
       {width > 0 && points.length === 0 && <p className="flex h-full items-center justify-center text-sm text-muted">Nothing to chart yet.</p>}
       {width > 0 && points.length > 0 && (
         <svg
@@ -120,6 +120,10 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
             <g>
               <line x1={x(at)} x2={x(at)} y1={top} y2={bottom} stroke="var(--muted)" />
               <circle cx={x(at)} cy={y(shown.value)} r={5} fill={color} stroke="var(--surface)" strokeWidth={2} />
+              <g transform={`translate(${Math.min(Math.max(x(at) - 46, 0), Math.max(0, plot - 92))}, ${Math.max(0, y(shown.value) - 28)})`}>
+                <rect width={92} height={22} rx={4} fill="var(--raised)" stroke="var(--line)" />
+                <text x={46} y={15} textAnchor="middle" fontSize={11} fill="var(--text)">{format(shown.value)}</text>
+              </g>
             </g>
           )}
         </svg>
@@ -146,7 +150,7 @@ export function BarChart({ bars, height = 220, describe, selected, onSelect, for
   const w = Math.max(3, Math.min(20, (slot * 0.66) / count - 2));
   const every = Math.ceil(38 / Math.max(1, slot));
   return (
-    <div ref={ref} className="w-full" style={{ height }}>
+    <div ref={ref} className="w-full min-w-0" style={{ height }}>
       {width > 0 && (
         <svg width={width} height={height} role="group" aria-label={describe} className="block">
           {ticks(min, max).map((t) => (
@@ -240,4 +244,4 @@ export function StackBar({ slices, className, describe }: { slices: SliceData[];
   );
 }
 
-export const PALETTE = ["#5f9bf5", "#46c7a4", "#f0b45a", "#b98af2", "#f2849a", "#6fc3ea", "#a3cf62", "#ee9365", "#8d9bc4", "#d7a0dd"];
+export const PALETTE = ["var(--accent)", "var(--good)", "var(--warn)", "var(--muted)", "#7a7a7a", "#5c5c5c", "var(--bad)", "#cfcfcf", "#8f8f8f", "#3f3f3f"];

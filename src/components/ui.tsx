@@ -10,7 +10,7 @@ import type { RequestError } from "@/lib/api";
 export const cn = (...v: ClassValue[]) => twMerge(clsx(v));
 
 export function Card({ className, ...p }: ComponentProps<"section">) {
-  return <section className={cn("rounded-2xl border bg-surface p-4 sm:p-5", className)} {...p} />;
+  return <section className={cn("min-w-0 rounded-2xl border bg-surface p-4 sm:p-5", className)} {...p} />;
 }
 
 export function CardHead({ title, sub, action }: { title: ReactNode; sub?: ReactNode; action?: ReactNode }) {
@@ -32,7 +32,7 @@ export function PageHead({ title, sub, children }: { title: string; sub?: ReactN
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {sub && <p className="mt-0.5 text-sm text-muted">{sub}</p>}
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{children}</div>}
     </header>
   );
 }

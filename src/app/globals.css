@@ -17,34 +17,22 @@
   --color-warn: var(--warn);
 }
 
-:root {
-  color-scheme: light;
-  --bg: #f3f5f9;
-  --surface: #ffffff;
-  --raised: #eef1f6;
-  --line: #dfe4ec;
-  --text: #141b2b;
-  --muted: #5c677e;
-  --accent: #2463d4;
-  --on-accent: #ffffff;
-  --good: #0b7f51;
-  --bad: #c83434;
-  --warn: #96600a;
-}
-
+:root,
 .dark {
   color-scheme: dark;
-  --bg: #0a101c;
-  --surface: #121a2a;
-  --raised: #1b2538;
-  --line: #222e44;
-  --text: #e9eef8;
-  --muted: #93a0b8;
-  --accent: #6ba6ff;
-  --on-accent: #07132a;
-  --good: #46cf94;
-  --bad: #ff8080;
-  --warn: #f2bb55;
+  --bg: #0a0a0a;
+  --surface: #111111;
+  --raised: #161616;
+  --line: #2a2a2a;
+  --text: #f2f2f2;
+  --muted: #a3a3a3;
+  --accent: #d0d0d0;
+  --on-accent: #0a0a0a;
+  --good: #b7d7c2;
+  --bad: #e3a8a4;
+  --warn: #e0c08a;
+  --radius: 8px;
+  --fd-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
 
 @layer base {
@@ -118,25 +106,25 @@
   }
 }
 
-/* Flight Deck: intentionally scoped to the optional Overview layout. */
+/* Grid items default to min-content, which lets a chart widen the page. */
+.grid > * {
+  min-width: 0;
+}
+
+/* One radius for cards, tables, dialogs, and controls. */
+.rounded-2xl,
+.rounded-xl,
+.rounded-lg,
+.rounded-md {
+  border-radius: var(--radius);
+}
+
+/* Flight Deck uses the same tokens as the rest of the app. */
 .flight-deck {
-  color-scheme: dark;
-  --bg: #101313;
-  --surface: #151919;
-  --raised: #242c28;
-  --line: #35423c;
-  --text: #e7ede9;
-  --muted: #a0aea6;
-  --accent: #9bb8ec;
-  --on-accent: #101313;
-  --good: #a3e3b7;
-  --bad: #f59a95;
-  --warn: #f2c38b;
-  --fd-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  background: var(--bg);
+  background: var(--surface);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   padding: clamp(12px, 2.2vw, 26px);
   min-width: 0;
   font-variant-numeric: tabular-nums;
@@ -175,7 +163,7 @@
 .flight-deck .fd-bar-row b { font-weight: 500; color: var(--text); }
 .flight-deck .fd-track { height: 7px; background: var(--raised); }
 .flight-deck .fd-track i { height: 100%; display: block; }
-.flight-deck .fd-income { background: #d4dad5; }
+.flight-deck .fd-income { background: var(--text); }
 .flight-deck .fd-expense { background: var(--accent); }
 .flight-deck .fd-surplus { background: var(--good); }
 .flight-deck .fd-loss { background: var(--bad); }
