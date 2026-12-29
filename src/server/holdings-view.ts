@@ -18,6 +18,7 @@ export type AccountLike = {
   institution: string | null;
   source: string | null;
   nickname?: string | null;
+  wallet_address?: string | null;
 };
 
 const SPAM = new Set(["MAX"]);
@@ -53,8 +54,12 @@ export function hyperliquidAddress(text: string | null | undefined) {
   return hyperliquidKeys(text).find((key) => key.includes("…")) ?? hyperliquidKeys(text)[0] ?? null;
 }
 
-function hyperliquidText(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null; nickname?: string | null }) {
-  return `${row.account_id ?? ""} ${row.account_name ?? ""} ${row.ledger_name ?? ""} ${row.nickname ?? ""} ${row.institution ?? ""}`;
+function hyperliquidText(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null; nickname?: string | null; wallet_address?: string | null }) {
+  return `${row.account_id ?? ""} ${row.account_name ?? ""} ${row.ledger_name ?? ""} ${row.nickname ?? ""} ${row.institution ?? ""} ${row.wallet_address ?? ""}`;
+}
+
+export function hyperliquidTextFor(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null; nickname?: string | null; wallet_address?: string | null }) {
+  return hyperliquidText(row);
 }
 
 /** An EVM wallet can share the address and still hold separate on-chain balances. */
@@ -150,6 +155,59 @@ export function duplicateHyperliquidAccounts(holdings: HoldingLike[]) {
     if (!dropped.has(row) && !isSpamHolding(row)) kept.set(row.account_id, (kept.get(row.account_id) ?? 0) + 1);
   }
   return new Set([...seen].filter((id) => !kept.get(id) && holdings.some((row) => row.account_id === id && dropped.has(row))));
+}
+
+function canonicalAccount(account: { account_id: string; source?: string | null }) {
+  return account.source === "hyperliquid" || account.account_id.startsWith("hyperliquid:");
+}
+
+function valued(balance: number | null | undefined) {
+  return balance != null && balance > 0;
+}
+
+/**
+ * For each Hyperliquid address, the account whose balance counts.
+ * A valued canonical balance wins. Otherwise the wallet copy counts, so a date
+ * is never left with neither balance. EVM wallets are not part of this choice.
+ */
+export function countedHyperliquidAccountIds(
+  accounts: (AccountLike & { balance?: number | null })[],
+  balanceOf: (accountId: string) => number | null = (id) => accounts.find((account) => account.account_id === id)?.balance ?? null,
+) {
+  const rows = accounts.filter(isHyperliquid).map((account) => ({
+    account_id: account.account_id,
+    text: hyperliquidTextFor(account),
+    source: account.source,
+  }));
+  const counted = new Set<string>();
+  const grouped = new Set<string>();
+  for (const group of groupsOf(rows)) {
+    for (const id of group.ids) grouped.add(id);
+    if (group.ids.size < 2) {
+      counted.add([...group.ids][0]);
+      continue;
+    }
+    const members = [...group.ids];
+    const canonicalIds = members.filter((id) => canonicalAccount(rows.find((row) => row.account_id === id)!));
+    const copyIds = members.filter((id) => !canonicalIds.includes(id));
+    const valuedCanonical = canonicalIds.find((id) => valued(balanceOf(id)));
+    const valuedCopy = copyIds.find((id) => valued(balanceOf(id)));
+    const presentCanonical = canonicalIds.find((id) => balanceOf(id) != null);
+    const presentCopy = copyIds.find((id) => balanceOf(id) != null);
+    const pick = valuedCanonical ?? valuedCopy ?? presentCanonical ?? presentCopy ?? canonicalIds[0] ?? copyIds[0];
+    if (pick) counted.add(pick);
+  }
+  for (const row of rows) if (!grouped.has(row.account_id)) counted.add(row.account_id);
+  return counted;
+}
+
+/** Hyperliquid copies whose balance should not be added, given the balances passed in. */
+export function uncountedHyperliquidAccountIds(
+  accounts: (AccountLike & { balance?: number | null })[],
+  balanceOf?: (accountId: string) => number | null,
+) {
+  const counted = countedHyperliquidAccountIds(accounts, balanceOf);
+  return new Set(accounts.filter((account) => isHyperliquid(account) && !counted.has(account.account_id)).map((account) => account.account_id));
 }
 
 export function hiddenHyperliquidAccountIds(accounts: AccountLike[], holdings: HoldingLike[] = []) {

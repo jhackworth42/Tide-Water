@@ -71,7 +71,7 @@ export default function AccountsPage() {
                 <span className="size-2.5 rounded-full" style={{ background: KIND_COLOR[kind] }} />
                 <h2 className="font-semibold">{KIND_LABEL[kind]}</h2>
                 {kind === "credit" && <Link href="/cards" className="text-[13px] font-medium text-accent hover:underline">Limits and credits</Link>}
-                <span className="ml-auto font-semibold">{money(list.reduce((s, a) => s + a.balance, 0))}</span>
+                <span className="ml-auto font-semibold">{money(list.filter((a) => a.include_in_net_worth).reduce((s, a) => s + a.balance, 0))}</span>
               </div>
               <List accounts={list} />
             </section>

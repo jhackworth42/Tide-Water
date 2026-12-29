@@ -1,6 +1,6 @@
 import { addDays, diffDays, rangeStart, type Range } from "@/lib/dates";
 import { isLiability, KINDS, listAccounts, type Kind } from "./accounts";
-import { hiddenHyperliquidAccountIds } from "./holdings-view";
+import { isHyperliquid, uncountedHyperliquidAccountIds } from "./holdings-view";
 import { sql } from "./db";
 import { getToday, round2 } from "./settings";
 
@@ -13,9 +13,8 @@ export type NetWorthPoint = { date: string; net: number; assets: number; liabili
 export async function balanceSeries(range: Range, kinds?: Kind[]) {
   const today = await getToday();
   const listed = await listAccounts({ include_inactive: true });
-  const hidden = hiddenHyperliquidAccountIds(listed);
   const accounts = listed.filter(
-    (a) => a.include_in_net_worth && (!kinds || kinds.includes(a.kind)) && !hidden.has(a.account_id),
+    (a) => (!kinds || kinds.includes(a.kind)) && (a.include_in_net_worth || isHyperliquid(a)),
   );
   const byId = new Map(accounts.map((a) => [a.account_id, a]));
   const rows = (
@@ -36,10 +35,12 @@ export async function balanceSeries(range: Range, kinds?: Kind[]) {
   // Steps back from today so the newest point is always today's.
   for (let date = addDays(today, -Math.floor(span / step) * step); date <= today; date = addDays(date, step)) {
     for (; i < rows.length && rows[i].balance_date <= date; i++) last.set(rows[i].account_id, rows[i].balance);
+    const skipped = uncountedHyperliquidAccountIds(accounts, (id) => last.has(id) ? last.get(id)! : null);
     let assets = 0;
     let liabilities = 0;
     for (const [id, balance] of last) {
       const a = byId.get(id)!;
+      if (skipped.has(id) || (!a.include_in_net_worth && !isHyperliquid(a))) continue;
       if (!a.active && (date === today || (a.balance_date ?? "") < date)) continue;
       if (isLiability(a.kind)) liabilities += balance;
       else assets += balance;
@@ -53,8 +54,10 @@ export async function getNetWorth(range: Range = "6M") {
   const { today, accounts, points } = await balanceSeries(range);
   const now = points[points.length - 1];
   const change = round2(now.net - points[0].net);
+  const todayBalances = new Map(accounts.map((a) => [a.account_id, a.balance]));
+  const skippedToday = uncountedHyperliquidAccountIds(accounts, (id) => todayBalances.has(id) ? todayBalances.get(id)! : null);
   const groups = KINDS.map((kind) => {
-    const list = accounts.filter((a) => a.kind === kind && a.active);
+    const list = accounts.filter((a) => a.kind === kind && a.active && !skippedToday.has(a.account_id) && (a.include_in_net_worth || isHyperliquid(a)));
     return {
       kind,
       liability: isLiability(kind),

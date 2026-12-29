@@ -1,6 +1,7 @@
 import { addDays, nextDayOfMonth } from "@/lib/dates";
 import { sql, withTx, type Query } from "./db";
 import { badRequest, notFound } from "./errors";
+import { isHyperliquid, uncountedHyperliquidAccountIds } from "./holdings-view";
 import { getToday, newId, round2 } from "./settings";
 
 export const KINDS = ["cash", "credit", "investment", "crypto", "loan", "property"] as const;
@@ -88,24 +89,44 @@ function shape({ prev_balance, ...r }: Row, today: string): Account {
   };
 }
 
+async function withWalletAddresses<T extends { account_id: string }>(accounts: T[]) {
+  const wallets = await sql<{ id: string; address: string; kind: string }>("select id, address, kind from wallets");
+  const byId = new Map(wallets.filter((wallet) => wallet.kind === "hyperliquid").map((wallet) => [wallet.id, wallet.address]));
+  return accounts.map((account) => ({ ...account, wallet_address: byId.get(account.account_id) ?? null }));
+}
+
+/** The wallet copy of a Hyperliquid address is not in net worth while the canonical balance is the one that counts. */
+async function reconcileHyperliquid<T extends Account>(accounts: T[]) {
+  const tagged = await withWalletAddresses(accounts);
+  const skipped = uncountedHyperliquidAccountIds(tagged);
+  const changed = tagged.filter((account) => isHyperliquid(account) && !account.account_id.startsWith("hyperliquid:") && account.source !== "hyperliquid" && account.include_in_net_worth === skipped.has(account.account_id));
+  for (const account of changed) {
+    await sql("update account_profiles set include_in_net_worth = $2 where account_id = $1", [account.account_id, !skipped.has(account.account_id)]);
+  }
+  return tagged.map((account) => (
+    isHyperliquid(account) && account.source !== "hyperliquid" && !account.account_id.startsWith("hyperliquid:")
+      ? { ...account, include_in_net_worth: !skipped.has(account.account_id) }
+      : account
+  ));
+}
+
 export async function listAccounts(opts: { kind?: Kind; include_inactive?: boolean; since?: string } = {}): Promise<Account[]> {
   const today = await getToday();
   const rows = await sql<Row>(`${SELECT} order by a.institution nulls last, a.account_name`, [opts.since ?? addDays(today, -30)]);
-  return rows
-    .map((r) => shape(r, today))
+  const reconciled = await reconcileHyperliquid(rows.map((r) => shape(r, today)));
+  return reconciled
     .filter((a) => (opts.include_inactive || a.active) && (!opts.kind || a.kind === opts.kind))
     .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || b.balance - a.balance);
 }
 
 export async function getAccount(id: string) {
-  const today = await getToday();
-  const [row] = await sql<Row>(`${SELECT} where a.account_id = $2`, [addDays(today, -30), id]);
-  if (!row) throw notFound("Account");
+  const account = (await listAccounts({ include_inactive: true })).find((item) => item.account_id === id);
+  if (!account) throw notFound("Account");
   const history = await sql<{ date: string; balance: number }>(
     "select balance_date as date, balance from balance_history where account_id = $1 order by balance_date",
     [id],
   );
-  return { ...shape(row, today), history };
+  return { ...account, history };
 }
 
 const LEDGER_FIELDS = ["institution", "account_name", "account_type", "last4", "active"] as const;

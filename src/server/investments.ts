@@ -1,7 +1,7 @@
 import type { Range } from "@/lib/dates";
 import { listAccounts, setBalance } from "./accounts";
 import { hyperliquidUsdPrice } from "./chain/hyperliquid";
-import { hiddenHyperliquidAccountIds, isHyperliquid, visibleHoldings } from "./holdings-view";
+import { hiddenHyperliquidAccountIds, isHyperliquid, uncountedHyperliquidAccountIds, visibleHoldings } from "./holdings-view";
 import { syncKrakenIfDue } from "./kraken";
 import { closeOn, historicalCloses } from "./prices";
 import { BENCHMARKS, benchmarkCloses, indexTo, type BenchmarkId } from "./benchmarks";
@@ -280,7 +280,7 @@ export async function getPortfolio(range: Range = "6M", opts: { account_id?: str
   ]);
   const holdings = allHoldings;
   const today = series.today;
-  const hidden = hiddenHyperliquidAccountIds(accounts);
+  const hidden = uncountedHyperliquidAccountIds(accounts);
   const invested = accounts.filter((a) => (a.kind === "investment" || a.kind === "crypto") && !hidden.has(a.account_id) && (!opts.account_id || a.account_id === opts.account_id));
   const points = opts.account_id
     ? await accountPoints(opts.account_id, series.points.map((p) => p.date))

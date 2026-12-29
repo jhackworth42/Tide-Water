@@ -156,6 +156,43 @@ test("an unpriced Hyperliquid set is valued at the spot price and stablecoins at
   expect(usdh).toMatchObject({ price: 1, value: 2 });
 });
 
+test("net worth counts one Hyperliquid balance per date and keeps the EVM wallet", async () => {
+  const before = (await call("GET", "/net-worth?range=1M")).body as { as_of: string; net_worth: number; points: { date: string; net: number }[] };
+  const prior = before.points.find((point) => point.date === "2026-12-28")?.net ?? before.net_worth;
+  await call("POST", "/sync/batch", {
+    source: "wallet",
+    accounts: [
+      { account_id: "wallet_hl_net", institution: "Hyperliquid", account_name: "Hyperliquid — 0x9999abcd0000000000000000000000000000099d", account_type: "crypto", balance: 10936.77, balance_date: "2026-12-28" },
+      { account_id: "wallet_evm_net", institution: "EVM wallet", account_name: "Wallet — EVM 0x9999…099d", account_type: "crypto", balance: 13595.64, balance_date: "2026-12-28" },
+    ],
+    balances: [
+      { account_id: "wallet_hl_net", balance_date: "2026-12-28", balance: 10936.77 },
+      { account_id: "wallet_evm_net", balance_date: "2026-12-28", balance: 13595.64 },
+    ],
+  });
+  await call("POST", "/sync/batch", {
+    source: "hyperliquid",
+    accounts: [{ account_id: "hyperliquid:0x9999abcd0000000000000000000000000000099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x9999…099d", account_type: "crypto", balance: 0, balance_date: before.as_of }],
+    balances: [{ account_id: "hyperliquid:0x9999abcd0000000000000000000000000000099d", balance_date: before.as_of, balance: 0 }],
+  });
+  const during = (await call("GET", "/net-worth?range=1M")).body as { net_worth: number; points: { date: string; net: number }[] };
+  expect(during.net_worth).toBeCloseTo(before.net_worth + 10936.77 + 13595.64, 2);
+  expect(during.points.find((point) => point.date === "2026-12-28")?.net).toBeCloseTo(prior + 10936.77 + 13595.64, 2);
+
+  await call("POST", "/sync/batch", {
+    source: "hyperliquid",
+    accounts: [{ account_id: "hyperliquid:0x9999abcd0000000000000000000000000000099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x9999…099d", account_type: "crypto" }],
+    balances: [{ account_id: "hyperliquid:0x9999abcd0000000000000000000000000000099d", balance_date: before.as_of, balance: 10297.95 }],
+  });
+  const after = (await call("GET", "/net-worth?range=1M")).body as { net_worth: number; points: { date: string; net: number }[] };
+  expect(after.net_worth).toBeCloseTo(before.net_worth + 10297.95 + 13595.64, 2);
+  expect(after.points.find((point) => point.date === "2026-12-28")?.net).toBeCloseTo(prior + 10936.77 + 13595.64, 2);
+  const accounts = (await call("GET", "/accounts?include_inactive=true")).body.items as { account_id: string; include_in_net_worth: boolean; balance: number }[];
+  expect(accounts.find((account) => account.account_id === "wallet_hl_net")).toMatchObject({ include_in_net_worth: false, balance: 10936.77 });
+  expect(accounts.find((account) => account.account_id === "hyperliquid:0x9999abcd0000000000000000000000000000099d")).toMatchObject({ include_in_net_worth: true, balance: 10297.95 });
+  expect(accounts.find((account) => account.account_id === "wallet_evm_net")).toMatchObject({ include_in_net_worth: true, balance: 13595.64 });
+});
+
 test("Kraken stays idle without keys and records balances and trades when the key is set", async () => {
   const idle = await call("POST", "/exchanges/sync", {});
   expect(idle.status).toBe(200);
