@@ -2,6 +2,7 @@ import { z } from "zod";
 import { authorize } from "../auth";
 import { ApiError } from "../errors";
 import { ensureSeeded } from "../seed";
+import { ensureHyperliquidDedupe } from "../trade-dedupe";
 import { openapi } from "./openapi";
 import { routes, type Route } from "./routes";
 
@@ -68,6 +69,7 @@ export async function handleApi(request: Request): Promise<Response> {
     const query = route.query ? route.query.parse(Object.fromEntries(url.searchParams)) : {};
     const body = route.body ? route.body.parse(await readJson(request)) : {};
     await ensureSeeded();
+    await ensureHyperliquidDedupe();
     const result = await route.handler({ query, body, params, caller } as never);
     if (route.csv) {
       const name = path.split("/").pop()!.replace("export", "transactions");

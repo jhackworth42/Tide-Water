@@ -114,7 +114,7 @@ async function allTrades(accountId?: string) {
   return sql<TradeRow>(
     `select trade_key, trade_date, side, raw_type, asset, asset_name, quantity, price, notional_usd, fee, fee_asset, account_id, account_name, source
      from trades
-     where not coalesce(is_cash_sweep, false) and ($1::varchar is null or account_id = $1)
+     where not coalesce(is_cash_sweep, false) and not coalesce(excluded, false) and ($1::varchar is null or account_id = $1)
      order by trade_date nulls last, trade_key`,
     [accountId ?? null],
   );

@@ -11,6 +11,7 @@ import { sql, withTx, type Query } from "./db";
 import { ApiError, badRequest, notFound } from "./errors";
 import { getToday, round2, stableHash } from "./settings";
 import { syncBatch } from "./sync";
+import { dedupeHyperliquidTrades, hasHyperliquidConnector } from "./trade-dedupe";
 
 const MAX_WALLETS = 50;
 /** Longest one wallet may take, so the request ends before the host's 60 second limit. */
@@ -238,7 +239,8 @@ export async function syncWallet(id: string): Promise<SyncResult> {
         ...person, snapshot_date: today, asset: r.asset, asset_name: r.places.length ? `${r.name} on ${list([...new Set(r.places)])}` : r.name,
         quantity: r.quantity, price: r.price, value_usd: r.value === null ? null : round2(r.value), cost_basis_usd: r.cost === null ? null : round2(r.cost),
       })),
-      trades: trades.map((x) => ({ ...person, ...x })),
+      // The hyperliquid:<address> import is the canonical fill history for this address.
+      trades: w.kind === "hyperliquid" && await hasHyperliquidConnector(w.address) ? [] : trades.map((x) => ({ ...person, ...x })),
     },
     {
       async before(q) {
@@ -257,6 +259,7 @@ export async function syncWallet(id: string): Promise<SyncResult> {
         );
       },
       async after(q) {
+        await dedupeHyperliquidTrades(q);
         await q(
           `update wallets set last_synced_at = $2::timestamptz, last_sync_status = $3, last_sync_error = $4, holdings = $5::jsonb where id = $1`,
           [id, at, status, problems.join(" ").slice(0, 1000) || null, JSON.stringify(kept)],

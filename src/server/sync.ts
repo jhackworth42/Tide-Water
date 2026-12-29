@@ -3,6 +3,7 @@ import { guesser } from "./autocat";
 import { createCategory, listCategories } from "./categories";
 import { insertRows, sql, withTx, type Query } from "./db";
 import { linkRecurring, syncDetected } from "./recurring";
+import { dedupeHyperliquidTrades } from "./trade-dedupe";
 import { listRules, ruleEngine } from "./rules";
 import { getToday, newId, stableHash } from "./settings";
 
@@ -362,7 +363,10 @@ export async function syncBatch(batch: SyncBatch, hooks: SyncHooks = {}) {
       if (batch.accounts) results.accounts = await syncAccounts(q, batch.accounts, source, batch.update);
       if (batch.positions) results.positions = await syncPositions(q, batch.positions, source, batch.update);
       if (batch.balances) results.balances = await syncBalances(q, batch.balances, source);
-      if (batch.trades) results.trades = await upsertLedger(q, "trades", batch.trades, source, batch.update);
+      if (batch.trades) {
+        results.trades = await upsertLedger(q, "trades", batch.trades, source, batch.update);
+        await dedupeHyperliquidTrades(q);
+      }
       if (batch.cash_flows) results.cash_flows = await upsertLedger(q, "cash_flows", batch.cash_flows, source, batch.update);
       if (batch.transactions) {
         results.transactions = await syncTransactions(q, batch.transactions, source, batch.create_categories ?? false);

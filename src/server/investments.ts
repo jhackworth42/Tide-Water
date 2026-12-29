@@ -57,7 +57,7 @@ export async function getHoldings(filter: { account_id?: string; asset_class?: s
        p.cost_basis_usd as cost_basis, p.snapshot_date,
        case when a.source = 'wallet' then case when p.asset like '%-PERP' then 'Perps' else 'Crypto' end
          else coalesce(m.asset_class, (select t.asset_class from trades t where t.asset = p.asset and t.asset_class is not null
-           and t.source is distinct from 'wallet' order by t.trade_date desc limit 1)) end as asset_class,
+           and not coalesce(t.excluded, false) and t.source is distinct from 'wallet' order by t.trade_date desc limit 1)) end as asset_class,
        (select sum(o.value_usd) from positions_snapshots o join prior x on x.account_id is not distinct from o.account_id
          and x.d = o.snapshot_date where o.account_id is not distinct from p.account_id and o.asset = p.asset) as prev_value
      from positions_snapshots p
@@ -143,7 +143,7 @@ function remainderSlices(accounts: AccountCoverage[]) {
 export async function realizedGain(accountId?: string) {
   const rows = await sql<{ account_id: string | null; asset: string | null; side: string | null; quantity: number | null; notional_usd: number | null; fee: number | null; trade_date: string | null }>(
     `select account_id, asset, side, quantity, notional_usd, fee, trade_date from trades
-     where not coalesce(is_cash_sweep, false) and ($1::varchar is null or account_id = $1)
+     where not coalesce(is_cash_sweep, false) and not coalesce(excluded, false) and ($1::varchar is null or account_id = $1)
      order by trade_date nulls last, trade_ts_utc nulls last, trade_key`,
     [accountId ?? null],
   );
@@ -351,7 +351,7 @@ export async function listTrades(f: TradeFilter = {}) {
       ["trade_date <= ?::date", f.to],
       ["(asset ilike ? or asset_name ilike ? or account_name ilike ? or side ilike ? or raw_type ilike ?)", contains(f.search)],
     ],
-    f.include_cash_sweeps ? [] : ["not coalesce(is_cash_sweep, false)"],
+    ["not coalesce(excluded, false)", ...(f.include_cash_sweeps ? [] : ["not coalesce(is_cash_sweep, false)"])],
   );
   const [items, [stats], [sweeps]] = await Promise.all([
     sql<Trade>(
@@ -367,7 +367,7 @@ export async function listTrades(f: TradeFilter = {}) {
            when fee_asset = asset then fee * price else 0 end), 0) as fees from trades ${w.clause}`,
       w.params,
     ),
-    sql<{ n: number }>("select count(*) as n from trades where is_cash_sweep"),
+    sql<{ n: number }>("select count(*) as n from trades where is_cash_sweep and not coalesce(excluded, false)"),
   ]);
   return { items, ...stats, cash_sweeps: sweeps.n };
 }

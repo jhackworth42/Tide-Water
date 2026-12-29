@@ -19,6 +19,7 @@ import { detectAndSave, listRecurrings, patchRecurring, upcomingFrom } from "./r
 import { listReimbursements, matchReimbursements, patchReimbursement } from "./reimbursements";
 import { applyRules, createRule } from "./rules";
 import { ensureSeeded } from "./seed";
+import { ensureHyperliquidDedupe } from "./trade-dedupe";
 import { getToday } from "./settings";
 import { syncBatch } from "./sync";
 import { listTransactions, updateTransaction } from "./transactions";
@@ -331,6 +332,7 @@ export async function handleMcp(request: Request): Promise<Response> {
     }
     const body = await readJson(request);
     await ensureSeeded();
+    await ensureHyperliquidDedupe();
     if (Array.isArray(body)) {
       if (body.length === 0 || body.length > 20) throw badRequest("Send 1 to 20 messages in a batch");
       const replies: Reply[] = [];

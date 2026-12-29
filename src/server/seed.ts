@@ -497,7 +497,7 @@ export function ensureSeeded(): Promise<void> {
 export async function getDataStatus() {
   const [row] = await sql<Record<string, number>>(
     `select (select count(*) from accounts) as accounts, (select count(*) from transactions) as transactions,
-       (select count(*) from trades) as trades, (select count(*) from cash_flows) as cash_flows,
+       (select count(*) from trades where not coalesce(excluded, false)) as trades, (select count(*) from cash_flows) as cash_flows,
        (select count(*) from positions_snapshots) as positions, (select count(*) from balance_history) as balances,
        (select count(*) from accounts where source = $1) as sample_accounts,
        (select count(*) from transactions where source = $1) as sample_transactions`,

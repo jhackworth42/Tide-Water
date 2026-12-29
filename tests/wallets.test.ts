@@ -322,6 +322,16 @@ test("a Hyperliquid wallet: spot, lent, staked, vaults, perps and trades add up"
   expect((await call("GET", "/trades")).body.total).toBe(3);
 });
 
+test("a Hyperliquid wallet skips fills when that address already has a hyperliquid connector", async () => {
+  await call("POST", "/sync/accounts", {
+    source: "hyperliquid",
+    rows: [{ account_id: `hyperliquid:${EVM.toLowerCase()}`, institution: "Hyperliquid", account_name: "Hyperliquid", account_type: "crypto", active: true }],
+  });
+  const w = await add({ address: EVM, kind: "hyperliquid" });
+  expect(await sync(w.id)).toMatchObject({ trades_added: 0 });
+  expect((await call("GET", `/trades?account_id=${w.id}`)).body.total).toBe(0);
+});
+
 test("unified and portfolio margin accounts do not count perp collateral twice", async () => {
   const w = await add({ address: EVM, kind: "hyperliquid" });
   world.hl.userAbstraction = "unifiedAccount";
