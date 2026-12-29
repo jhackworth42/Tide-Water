@@ -6,12 +6,67 @@ import { addDays, formatShort } from "@/lib/dates";
 import { money, money0 } from "@/lib/format";
 import { useToday } from "@/lib/hooks";
 import type { getCardBenefits } from "@/server/card-benefits";
+import type { listCardOffers } from "@/server/card-offers";
 
 type Benefits = Awaited<ReturnType<typeof getCardBenefits>>;
+type Benefit = Benefits["cards"][number]["benefits"][number];
+type Offers = Awaited<ReturnType<typeof listCardOffers>>;
+
+const CHECK: Record<Benefit["check"], string> = { used: "✓", unused: "✗", unknown: "?", na: "—" };
+
+function BenefitRows({ benefits, today, onChange }: { benefits: Benefit[]; today: string; onChange: () => void }) {
+  return (
+    <ul className="-mb-2">
+      {benefits.map((benefit) => (
+        <li key={benefit.benefit_id} className="border-t py-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                <span aria-label={benefit.check}>{CHECK[benefit.check]}</span>
+                <span>{benefit.name}</span>
+                <Badge tone={benefit.status === "used" ? "good" : benefit.status === "unused" ? "warn" : "plain"}>
+                  {benefit.status.replace("_", " ")}
+                </Badge>
+                {benefit.in_app_only && <Badge>In app only</Badge>}
+                {benefit.uncertain && <Badge tone="warn">Uncertain</Badge>}
+              </p>
+              <p className="text-[13px] text-muted">
+                {benefit.kind === "credit"
+                  ? `${money(benefit.used)} of ${money(benefit.available)} · ${benefit.current.days_left} days left`
+                  : benefit.kind.replace("_", " ")}
+                {benefit.current.last_credit ? ` · Last credit ${formatShort(benefit.current.last_credit.date)} ${money(benefit.current.last_credit.amount)}` : ""}
+              </p>
+              {benefit.how_to_use && <p className="text-[13px] text-muted">{benefit.how_to_use}</p>}
+              {benefit.source_url && <a className="text-[13px] text-accent hover:underline" href={benefit.source_url}>Source</a>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void send("PATCH", `/card-benefits/${benefit.benefit_id}`, { period: benefit.current.start, manual_status: benefit.check === "used" ? "unused" : "used" }, benefit.check === "used" ? "Cleared" : "Ticked").then(onChange)}>
+                {benefit.check === "used" ? "Clear" : "Tick"}
+              </Button>
+              <Button size="sm" onClick={() => void send("PATCH", `/card-benefits/${benefit.benefit_id}`, { snoozed_until: addDays(today, 30) }, "Snoozed").then(onChange)}>Snooze</Button>
+              <Button size="sm" onClick={() => void send("PATCH", `/card-benefits/${benefit.benefit_id}`, { dont_care: !benefit.dont_care }, benefit.dont_care ? "Counted again" : "Marked don't care").then(onChange)}>
+                {benefit.dont_care ? "Count again" : "Don't care"}
+              </Button>
+            </div>
+          </div>
+          <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-6 lg:grid-cols-12">
+            {benefit.periods.map((period) => (
+              <div key={period.start} title={`${period.start}: ${money(period.used)} of ${money(period.available)}`}>
+                <Progress value={period.available ? period.used / period.available : 0} label={`${benefit.name} ${period.start}`} />
+                <p className="mt-1 text-center text-[11px] text-muted">{formatShort(period.start)}</p>
+              </div>
+            ))}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default function CardBenefitsPage() {
   const today = useToday();
   const { data, error, mutate } = useApi<Benefits>("/card-benefits");
+  const offers = useApi<Offers>("/card-offers");
   if (!data || !today) return <Loading error={error} retry={() => mutate()} />;
   if (data.cards.length === 0) {
     return (
@@ -23,7 +78,7 @@ export default function CardBenefitsPage() {
   }
   return (
     <>
-      <PageHead title="Card Benefits" sub={`${data.year} usage from statement credits`} />
+      <PageHead title="Card Benefits" sub={`This month: ${data.totals.monthly_captured} of ${data.totals.monthly_total} monthly credits captured`} />
       <div className="grid gap-4">
         {data.cards.map((card) => (
           <Card key={card.account_id}>
@@ -56,44 +111,57 @@ export default function CardBenefitsPage() {
 
       {data.cards.map((card) => (
         <Card key={`${card.account_id}-rows`} className="mt-4">
-          <CardHead title={card.name ?? card.account_id} sub="Benefits this year" />
+          <CardHead title={card.name ?? card.account_id} sub={`This month: ${card.this_month.captured} of ${card.this_month.total} monthly credits captured`} />
+          {card.checklist.map((group) => (
+            <div key={group.group} className="mt-3">
+              <p className="text-sm font-medium">{group.group}</p>
+              <BenefitRows benefits={group.items} today={today} onChange={() => mutate()} />
+            </div>
+          ))}
+        </Card>
+      ))}
+
+      {data.cards.some((card) => card.benefits.some((benefit) => benefit.other_perk)) && (
+        <details className="mt-4 rounded-2xl border bg-surface p-4 sm:p-5">
+          <summary className="cursor-pointer text-[15px] font-semibold">Other perks</summary>
+          <p className="mt-1 text-sm text-muted">Ended, conditional, uncertain, non-cash, one-time, and don&apos;t-care items. These stay out of the annual totals.</p>
+          {data.cards.map((card) => {
+            const other = card.benefits.filter((benefit) => benefit.other_perk);
+            if (other.length === 0) return null;
+            return (
+              <div key={`${card.account_id}-other`} className="mt-3">
+                <p className="text-sm font-medium">{card.name ?? card.account_id}</p>
+                <BenefitRows benefits={other} today={today} onChange={() => mutate()} />
+              </div>
+            );
+          })}
+        </details>
+      )}
+
+      {offers.data && (offers.data.highlighted.length > 0 || offers.data.items.length > 0) && (
+        <Card className="mt-4">
+          <CardHead title="Card Offers" sub="Amex Offers and Chase Offers. Highlighted rows match spending from the last 90 days." />
           <ul className="-mb-2">
-            {card.benefits.map((benefit) => (
-              <li key={benefit.benefit_id} className="border-t py-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                      <span>{benefit.name}</span>
-                      <Badge tone={benefit.current.status === "used" ? "good" : benefit.current.status === "unused" ? "warn" : "plain"}>
-                        {benefit.current.status.replace("_", " ")}
-                      </Badge>
-                      {benefit.in_app_only && <Badge>In app only</Badge>}
-                      {benefit.uncertain && <Badge tone="warn">Uncertain</Badge>}
-                    </p>
-                    <p className="text-[13px] text-muted">
-                      {money(benefit.current.used)} of {money(benefit.current.available)} · {benefit.current.days_left} days left
-                      {benefit.current.last_credit ? ` · Last credit ${formatShort(benefit.current.last_credit.date)} ${money(benefit.current.last_credit.amount)}` : " · No matched credit yet"}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button size="sm" onClick={() => void send("PATCH", `/card-benefits/${benefit.benefit_id}`, { manual_used: benefit.current.available }, "Marked used").then(() => mutate())}>Mark used</Button>
-                    <Button size="sm" onClick={() => void send("PATCH", `/card-benefits/${benefit.benefit_id}`, { snoozed_until: addDays(today, 30) }, "Snoozed").then(() => mutate())}>Snooze</Button>
-                    <Button size="sm" onClick={() => void send("PATCH", `/card-benefits/${benefit.benefit_id}`, { dont_care: true }, "Marked don't care").then(() => mutate())}>Don&apos;t care</Button>
-                  </div>
-                </div>
-                <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-6 lg:grid-cols-12">
-                  {benefit.periods.map((period) => (
-                    <div key={period.start} title={`${period.start}: ${money(period.used)} of ${money(period.available)}`}>
-                      <Progress value={period.available ? period.used / period.available : 0} label={`${benefit.name} ${period.start}`} />
-                      <p className="mt-1 text-center text-[11px] text-muted">{formatShort(period.start)}</p>
-                    </div>
-                  ))}
-                </div>
+            {[...offers.data.highlighted, ...offers.data.items.filter((offer) => !offers.data!.highlighted.some((hit) => hit.issuer === offer.issuer && hit.id === offer.id))].map((offer) => (
+              <li key={`${offer.issuer}-${offer.id}`} className="border-t py-2.5 text-sm">
+                <p className="font-medium">{offer.headline}</p>
+                <p className="text-[13px] text-muted">
+                  {offer.issuer} · {offer.merchant} · {money(offer.reward_amount)} back
+                  {offer.spend_threshold ? ` after ${money(offer.spend_threshold)}` : ""}
+                  {offer.expires_at ? ` · expires ${formatShort(offer.expires_at)}` : ""}
+                  {offer.already_spends ? ` · already spending ${money(offer.matched_spend_90d)}` : ""}
+                  {` · ${offer.status}`}
+                </p>
+                {offer.status !== "redeemed" && offer.status !== "expired" && (
+                  <Button size="sm" className="mt-2" onClick={() => void send("PATCH", `/card-offers/${offer.id}`, { enrolled: true, status: "added" }, "Offer added").then(() => offers.mutate())}>
+                    {offer.enrolled ? "Added" : "Mark added"}
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
         </Card>
-      ))}
+      )}
 
       {(data.routing.length > 0 || data.missing_credits.length > 0) && (
         <Card className="mt-4">

@@ -8,6 +8,7 @@ import { getBudgetStatus } from "./budgets";
 import { spendingByCategory, topMerchants } from "./cashflow";
 import { listCategories } from "./categories";
 import { getCardBenefits, patchCardBenefit, putCardBenefitCatalog } from "./card-benefits";
+import { listCardOffers, patchCardOffer, putCardOffers } from "./card-offers";
 import { getCardCredits } from "./credits";
 import { badRequest } from "./errors";
 import { getHoldings, getPortfolio, listTrades } from "./investments";
@@ -239,8 +240,27 @@ tool({ name: "update_card_benefit", title: "Update card benefit", write: true,
     snoozed_until: s.date.nullable().optional(),
     dont_care: z.boolean().optional(),
     note: z.string().max(2000).nullable().optional(),
+    period: z.string().max(10).optional(),
+    manual_status: z.enum(["used", "active", "unused", "unknown", "na"]).nullable().optional(),
   }),
   run: ({ benefit_id, ...body }) => patchCardBenefit(benefit_id, body) });
+tool({ name: "put_card_offers", title: "Load card offers", write: true,
+  description: "Upsert Amex and Chase offers by issuer and offer id. Missing offers for those issuers are marked expired.",
+  input: z.object({ offers: z.array(z.record(z.string(), z.unknown())) }),
+  run: (body) => putCardOffers(body as { offers: never[] }) });
+tool({ name: "list_card_offers", title: "Card offers",
+  description: "Card offers, redeemed matches, and offers at merchants from the last 90 days.",
+  input: z.object({ status: z.enum(["available", "added", "redeemed", "expired"]).optional() }),
+  run: ({ status }) => listCardOffers(status) });
+tool({ name: "update_card_offer", title: "Update card offer", write: true,
+  description: "Mark a card offer enrolled, redeemed, or expired.",
+  input: z.object({
+    offer_id: z.string(),
+    enrolled: z.boolean().optional(),
+    status: z.enum(["available", "added", "redeemed", "expired"]).optional(),
+    account_id: z.string().nullable().optional(),
+  }),
+  run: ({ offer_id, ...body }) => patchCardOffer(offer_id, body) });
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 

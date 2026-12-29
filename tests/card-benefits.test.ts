@@ -93,8 +93,13 @@ test("catalog PUT stores benefits and GET computes usage, routing, and missing c
   expect(december.status).toBe("partially_used");
   expect(december.last_credit.date).toBe("2026-12-06");
   expect(december.days_left).toBeGreaterThanOrEqual(0);
+  expect(digital.used).toBe(18.99);
+  expect(digital.available).toBe(25);
+  expect(digital.status).toBe("partially_used");
   const uber = platinum.benefits.find((b: { benefit_id: string }) => b.benefit_id === "plat-uber");
   expect(uber.current.status).toBe("unknown");
+  expect(uber.status).toBe("unknown");
+  expect(data.missing_credits.some((m: { benefit_id: string }) => m.benefit_id === "plat-uber")).toBe(false);
 
   expect(data.missing_credits.filter((m: { merchant: string }) => /lululemon/i.test(m.merchant)).map((m: { date: string }) => m.date)).toEqual(["2026-02-15", "2026-06-16"]);
   expect(data.routing.some((r: { series_name: string; better_card_name: string }) => /disney/i.test(r.series_name) && /platinum/i.test(r.better_card_name))).toBe(true);
@@ -110,4 +115,113 @@ test("catalog PUT stores benefits and GET computes usage, routing, and missing c
   expect(paths["/card-benefits/catalog"]).toBeTruthy();
   expect(paths["/card-benefits"]).toBeTruthy();
   expect(paths["/card-benefits/{benefit_id}"]).toBeTruthy();
+});
+
+test("catalog accepts inline case flags and side periods, and totals skip other perks", async () => {
+  const put = await call("PUT", "/card-benefits/catalog", {
+    cards: [{
+      account_id: "plat",
+      name: "Platinum",
+      annual_fee: 895,
+      benefits: [
+        { id: "cash", name: "Airline credit", amount: 200, period: "annual", period_amount: 200, credit_descriptor_patterns: ["(?i)airline credit"], merchant_patterns: ["(?i)delta"], enrollment_required: true },
+        { id: "apple", name: "Apple TV", amount: 120, period: "annual", period_amount: 120, notes: "Apple TV subscription" },
+        { id: "ended", name: "Saks", amount: 100, period: "annual", notes: "ended" },
+        { id: "once", name: "Global Entry", amount: 120, period: "one_time", period_amount: 120 },
+        { id: "clear", name: "CLEAR", amount: 199, period: "every_4_years", period_amount: 199, reset: "2024-01-01" },
+        { id: "ride", name: "Ride credit", amount: 10, period: "per_purchase", period_amount: 10 },
+        { id: "mapped", name: "Hotel credit", amount: 50, period: "annual", notes: "original period: one_time" },
+      ],
+    }],
+  });
+  expect(put.status).toBe(200);
+  expect(put.body.stored_benefits).toBe(7);
+
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-03-02", merchant: "AIRLINE CREDIT", amount: 200 });
+  await call("POST", "/transactions", { account_id: "csr", txn_date: "2026-04-02", merchant: "Lyft", amount: -8.94 });
+  const data = (await call("GET", "/card-benefits?year=2026")).body;
+  const card = data.cards.find((c: { account_id: string }) => c.account_id === "plat");
+  expect(card.annual_credit_value).toBe(200);
+  expect(card.used_ytd).toBe(200);
+  const cash = card.benefits.find((b: { benefit_id: string }) => b.benefit_id === "cash");
+  expect(cash.used).toBe(200);
+  expect(cash.status).toBe("used");
+  expect(card.benefits.filter((b: { other_perk: boolean }) => b.other_perk).map((b: { benefit_id: string }) => b.benefit_id).sort()).toEqual(["apple", "clear", "ended", "mapped", "once", "ride"]);
+  expect(data.expiring.some((e: { benefit_id: string }) => e.benefit_id !== "cash")).toBe(false);
+});
+
+test("missing credits require an unused enrolled period", async () => {
+  await call("POST", "/accounts", { account_id: "csr", account_name: "Sapphire Reserve", kind: "credit", balance: -20 });
+  await call("PUT", "/card-benefits/catalog", {
+    cards: [{
+      account_id: "csr",
+      name: "Sapphire Reserve",
+      annual_fee: 795,
+      benefits: [
+        {
+          id: "csr-travel",
+          name: "Travel credit",
+          amount: 300,
+          period: "annual",
+          period_amount: 300,
+          enrollment_required: true,
+          merchant_patterns: ["lyft|united"],
+          credit_descriptor_patterns: ["travel credit"],
+        },
+        {
+          id: "csr-lyft",
+          name: "Lyft",
+          amount: 120,
+          period: "monthly",
+          period_amount: 10,
+          in_app_only: true,
+          enrollment_required: true,
+          merchant_patterns: ["lyft"],
+          credit_descriptor_patterns: ["lyft credit"],
+        },
+      ],
+    }],
+  });
+  await call("POST", "/transactions", { account_id: "csr", txn_date: "2026-01-10", merchant: "Travel credit", amount: 300 });
+  await call("POST", "/transactions", { account_id: "csr", txn_date: "2026-04-02", merchant: "Lyft", amount: -8.94 });
+  const data = (await call("GET", "/card-benefits?year=2026")).body;
+  expect(data.missing_credits).toEqual([]);
+  const lyft = data.cards[0].benefits.find((b: { benefit_id: string }) => b.benefit_id === "csr-lyft");
+  expect(lyft.status).toBe("unknown");
+});
+
+test("checklist ticks a period and offers redeem from a matching credit", async () => {
+  await call("PUT", "/card-benefits/catalog", {
+    cards: [{
+      account_id: "plat",
+      name: "Platinum",
+      annual_fee: 895,
+      benefits: [
+        { id: "plat-walmart", name: "Walmart+", amount: 155, period: "monthly", period_amount: 12.95, kind: "credit", how_to_use: "Pay for Walmart+ with the card.", source_url: "https://example.com/walmart", credit_descriptor_patterns: ["walmart"], merchant_patterns: ["walmart"] },
+        { id: "plat-lounge", name: "Centurion Lounge", period: "annual", kind: "lounge", how_to_use: "Show the card at the lounge." },
+      ],
+    }],
+  });
+  const before = (await call("GET", "/card-benefits?year=2026")).body.cards[0];
+  expect(before.benefits.find((b: { benefit_id: string }) => b.benefit_id === "plat-lounge").kind).toBe("lounge");
+  expect(before.checklist.some((g: { group: string }) => g.group === "Always-on")).toBe(true);
+  expect((await call("PATCH", "/card-benefits/plat-lounge", { period: "2026-01-01", manual_status: "active" })).status).toBe(200);
+  const lounge = (await call("GET", "/card-benefits?year=2026")).body.cards[0].benefits.find((b: { benefit_id: string }) => b.benefit_id === "plat-lounge");
+  expect(lounge.check).toBe("used");
+  expect(lounge.manual_status).toBe("active");
+
+  await call("POST", "/accounts", { account_id: "amex", account_name: "Amex", kind: "credit", balance: -10 });
+  expect((await call("PUT", "/card-offers", { offers: [
+    { id: "fm-10", issuer: "amex", account_id: "amex", merchant: "The Fresh Market", headline: "Spend $50 at The Fresh Market, get $10 back", spend_threshold: 50, reward_amount: 10, expires_at: "2026-12-31" },
+    { id: "old", issuer: "amex", merchant: "Old Shop", headline: "Old offer", reward_amount: 5 },
+  ] })).status).toBe(200);
+  expect((await call("PUT", "/card-offers", { offers: [
+    { id: "fm-10", issuer: "amex", account_id: "amex", merchant: "The Fresh Market", headline: "Spend $50 at The Fresh Market, get $10 back", spend_threshold: 50, reward_amount: 10, expires_at: "2026-12-31" },
+  ] })).body.stored_offers).toBe(1);
+  await call("POST", "/transactions", { account_id: "amex", txn_date: "2026-12-10", merchant: "The Fresh Market", amount: -62 });
+  await call("POST", "/transactions", { account_id: "amex", txn_date: "2026-12-12", merchant: "Amex Offer The Fresh Market", amount: 10 });
+  const offers = (await call("GET", "/card-offers")).body;
+  expect(offers.items.find((o: { id: string }) => o.id === "fm-10").status).toBe("redeemed");
+  expect(offers.items.find((o: { id: string }) => o.id === "old").status).toBe("expired");
+  expect((await call("GET", "/openapi.json")).body.paths["/card-offers"]).toBeTruthy();
 });

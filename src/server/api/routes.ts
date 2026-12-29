@@ -6,6 +6,7 @@ import type { Caller } from "../auth";
 import * as budgets from "../budgets";
 import { flowBetween, monthlyCashFlow, spendingByCategory, topMerchants } from "../cashflow";
 import * as cardBenefits from "../card-benefits";
+import * as cardOffers from "../card-offers";
 import * as categories from "../categories";
 import * as credits from "../credits";
 import { badRequest } from "../errors";
@@ -300,8 +301,40 @@ route({ method: "PATCH", path: "/card-benefits/{benefit_id}", tag: "Card benefit
     snoozed_until: s.date.nullable().optional(),
     dont_care: z.boolean().optional(),
     note: z.string().max(2000).nullable().optional(),
+    period: z.string().max(10).optional(),
+    manual_status: z.enum(["used", "active", "unused", "unknown", "na"]).nullable().optional(),
   }),
   handler: ({ params, body }) => cardBenefits.patchCardBenefit(params.benefit_id, body) });
+route({ method: "PUT", path: "/card-offers", tag: "Card offers", summary: "Replace the current card offers for each issuer",
+  description: "Upserts by issuer and offer id. Offers missing from an issuer in this payload are marked expired.",
+  body: z.object({
+    offers: z.array(z.object({
+      id: z.union([z.string(), z.number()]).optional(),
+      offer_id: z.union([z.string(), z.number()]).optional(),
+      account_id: z.string().nullable().optional(),
+      issuer: z.string(),
+      merchant: z.string().optional(),
+      headline: z.string().optional(),
+      spend_threshold: z.number().optional(),
+      reward_amount: z.number().optional(),
+      reward_type: z.string().optional(),
+      expires_at: z.string().nullable().optional(),
+      enrolled: z.boolean().optional(),
+      status: z.enum(["available", "added", "redeemed", "expired"]).optional(),
+      source: z.string().nullable().optional(),
+    }).passthrough()),
+  }).passthrough(),
+  handler: ({ body }) => cardOffers.putCardOffers(body) });
+route({ method: "GET", path: "/card-offers", tag: "Card offers", summary: "Card offers, with matches to recent spending",
+  query: z.object({ status: z.enum(["available", "added", "redeemed", "expired"]).optional() }),
+  handler: ({ query }) => cardOffers.listCardOffers(query.status) });
+route({ method: "PATCH", path: "/card-offers/{offer_id}", tag: "Card offers", summary: "Update a card offer",
+  body: z.object({
+    enrolled: z.boolean().optional(),
+    status: z.enum(["available", "added", "redeemed", "expired"]).optional(),
+    account_id: z.string().nullable().optional(),
+  }),
+  handler: ({ params, body }) => cardOffers.patchCardOffer(params.offer_id, body) });
 
 /* ---- investments ---- */
 

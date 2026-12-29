@@ -4,7 +4,7 @@ import { badRequest, notFound } from "./errors";
 import { getToday, round2 } from "./settings";
 import { listRecurrings } from "./recurring";
 
-export const BENEFIT_PERIODS = ["monthly", "quarterly", "semiannual", "annual", "account_year"] as const;
+export const BENEFIT_PERIODS = ["monthly", "quarterly", "semiannual", "annual", "account_year", "every_4_years", "one_time", "per_purchase"] as const;
 export type BenefitPeriod = (typeof BENEFIT_PERIODS)[number];
 export type BenefitStatus = "used" | "partially_used" | "unused" | "unknown";
 
@@ -24,7 +24,15 @@ type CatalogBenefit = {
   source_url?: string | null;
   uncertain?: boolean;
   in_app_only?: boolean;
+  kind?: string;
+  how_to_use?: string | null;
 };
+
+export const BENEFIT_KINDS = ["credit", "perk", "protection", "status", "earn_rate", "lounge", "insurance"] as const;
+export type BenefitKind = (typeof BENEFIT_KINDS)[number];
+export const MANUAL_STATUSES = ["used", "active", "unused", "unknown", "na"] as const;
+export type ManualStatus = (typeof MANUAL_STATUSES)[number];
+export type CheckIcon = "used" | "unused" | "unknown" | "na";
 
 type CatalogCard = {
   account_id?: string;
@@ -52,6 +60,9 @@ type BenefitRow = {
   source_url: string | null;
   uncertain: boolean;
   in_app_only: boolean;
+  original_period: string | null;
+  kind: BenefitKind;
+  how_to_use: string | null;
   manual_used: number | null;
   snoozed_until: string | null;
   dont_care: boolean;
@@ -67,21 +78,38 @@ type Txn = {
 };
 
 const PERIODS_PER_YEAR: Record<BenefitPeriod, number> = {
-  monthly: 12, quarterly: 4, semiannual: 2, annual: 1, account_year: 1,
+  monthly: 12, quarterly: 4, semiannual: 2, annual: 1, account_year: 1, every_4_years: 0, one_time: 0, per_purchase: 0,
 };
+
+const SIDE_PERIODS = new Set(["every_4_years", "one_time", "per_purchase"]);
+const OTHER_TEXT = /\b(ended|conditional|uncertain)\b|original period:\s*(one_time|every_4_years|per_purchase)|apple\s*(tv\+?|music)/i;
 
 function asList(value: unknown): string[] {
   return Array.isArray(value) ? value.map(String) : [];
 }
 
+function cleanPattern(pattern: string) {
+  return pattern.replace(/\(\?i\)/g, "");
+}
+
 function compile(patterns: string[]) {
-  return patterns.map((pattern) => {
+  return patterns.map(cleanPattern).filter(Boolean).map((pattern) => {
     try {
       return new RegExp(pattern, "i");
     } catch {
       throw badRequest(`Invalid regex: ${pattern}`);
     }
   });
+}
+
+function flag(value: unknown) {
+  return value === true || value === "true" || value === 1 || value === "1";
+}
+
+function otherPerk(benefit: Pick<BenefitRow, "name" | "notes" | "period" | "original_period" | "uncertain" | "dont_care">) {
+  if (benefit.dont_care || benefit.uncertain) return true;
+  if (SIDE_PERIODS.has(benefit.period) || SIDE_PERIODS.has(benefit.original_period ?? "")) return true;
+  return OTHER_TEXT.test(`${benefit.name} ${benefit.notes ?? ""}`);
 }
 
 function matches(patterns: RegExp[], txn: Txn) {
@@ -115,7 +143,14 @@ export function benefitPeriods(period: BenefitPeriod, year: number, reset: strin
       { start: `${year}-07-01`, end: `${year}-12-31` },
     ];
   }
-  if (period === "annual") return [{ start: `${year}-01-01`, end: `${year}-12-31` }];
+  if (period === "annual" || period === "one_time" || period === "per_purchase") return [{ start: `${year}-01-01`, end: `${year}-12-31` }];
+  if (period === "every_4_years") {
+    const anchor = anniversary(reset, year);
+    const anchorYear = /^\d{4}-\d{2}-\d{2}$/.test(reset ?? "") ? Number((reset ?? "").slice(0, 4)) : year;
+    const startYear = anchorYear + Math.floor((year - anchorYear) / 4) * 4;
+    const start = `${startYear}${anchor.slice(4)}`;
+    return [{ start, end: addDays(addMonths(start, 48), -1) }];
+  }
   const start = anniversary(reset, year);
   const end = addDays(addMonths(start, 12), -1);
   const previousStart = anniversary(reset, year - 1);
@@ -131,6 +166,7 @@ function statusOf(used: number, available: number, unknown: boolean): BenefitSta
 }
 
 function annualValue(benefit: Pick<BenefitRow, "amount" | "period" | "period_amount">) {
+  if (SIDE_PERIODS.has(benefit.period)) return 0;
   const fromPeriods = round2(benefit.period_amount * PERIODS_PER_YEAR[benefit.period]);
   return benefit.amount > fromPeriods ? benefit.amount : fromPeriods || benefit.amount;
 }
@@ -142,28 +178,34 @@ export async function putCardBenefitCatalog(body: { cards?: CatalogCard[] | null
     const benefits = (card.benefits ?? []).map((benefit, index) => {
       const period = (benefit.period ?? "annual") as BenefitPeriod;
       if (!BENEFIT_PERIODS.includes(period)) throw badRequest(`Unknown period: ${benefit.period}`);
-      const credit = asList(benefit.credit_descriptor_patterns);
-      const merchants = asList(benefit.merchant_patterns);
+      const credit = asList(benefit.credit_descriptor_patterns).map(cleanPattern).filter(Boolean);
+      const merchants = asList(benefit.merchant_patterns).map(cleanPattern).filter(Boolean);
       compile(credit);
       compile(merchants);
       const id = String(benefit.id ?? benefit.benefit_id ?? `${card.account_id}-${index + 1}`);
       const amount = Number(benefit.amount ?? 0);
-      const periodAmount = Number(benefit.period_amount ?? (period === "annual" || period === "account_year" ? amount : amount / PERIODS_PER_YEAR[period]));
+      const divisor = PERIODS_PER_YEAR[period] || 1;
+      const periodAmount = Number(benefit.period_amount ?? (divisor === 1 ? amount : amount / divisor));
+      const raw = benefit as CatalogBenefit & { inAppOnly?: unknown; in_app?: unknown };
+      if (benefit.kind && !BENEFIT_KINDS.includes(benefit.kind as BenefitKind)) throw badRequest(`Unknown kind: ${benefit.kind}`);
       return {
         benefit_id: id,
         name: String(benefit.name ?? id),
         amount,
         period,
+        original_period: String(benefit.period ?? period),
         period_amount: round2(periodAmount || 0),
         eligible_merchants: asList(benefit.eligible_merchants),
-        enrollment_required: Boolean(benefit.enrollment_required),
+        enrollment_required: flag(benefit.enrollment_required),
         credit_descriptor_patterns: credit,
         merchant_patterns: merchants,
         reset: benefit.reset ?? null,
         notes: benefit.notes ?? null,
         source_url: benefit.source_url ?? null,
-        uncertain: Boolean(benefit.uncertain),
-        in_app_only: Boolean(benefit.in_app_only),
+        uncertain: flag(benefit.uncertain),
+        in_app_only: flag(raw.in_app_only) || flag(raw.inAppOnly) || flag(raw.in_app),
+        kind: (BENEFIT_KINDS.includes((benefit.kind ?? "credit") as BenefitKind) ? (benefit.kind ?? "credit") : "credit") as BenefitKind,
+        how_to_use: benefit.how_to_use ?? benefit.notes ?? null,
       };
     });
     return {
@@ -201,16 +243,18 @@ export async function putCardBenefitCatalog(body: { cards?: CatalogCard[] | null
       for (const benefit of card.benefits) {
         await q(
           `insert into card_benefits (benefit_id, account_id, name, amount, period, period_amount, eligible_merchants,
-             enrollment_required, credit_descriptor_patterns, merchant_patterns, reset, notes, source_url, uncertain, in_app_only)
-           values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15)
+             enrollment_required, credit_descriptor_patterns, merchant_patterns, reset, notes, source_url, uncertain, in_app_only, original_period, kind, how_to_use)
+           values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,$18)
            on conflict (benefit_id) do update set account_id = excluded.account_id, name = excluded.name, amount = excluded.amount,
              period = excluded.period, period_amount = excluded.period_amount, eligible_merchants = excluded.eligible_merchants,
              enrollment_required = excluded.enrollment_required, credit_descriptor_patterns = excluded.credit_descriptor_patterns,
              merchant_patterns = excluded.merchant_patterns, reset = excluded.reset, notes = excluded.notes,
-             source_url = excluded.source_url, uncertain = excluded.uncertain, in_app_only = excluded.in_app_only`,
+             source_url = excluded.source_url, uncertain = excluded.uncertain, in_app_only = excluded.in_app_only,
+             original_period = excluded.original_period, kind = excluded.kind, how_to_use = excluded.how_to_use`,
           [benefit.benefit_id, card.account_id, benefit.name, benefit.amount, benefit.period, benefit.period_amount,
             JSON.stringify(benefit.eligible_merchants), benefit.enrollment_required, JSON.stringify(benefit.credit_descriptor_patterns),
-            JSON.stringify(benefit.merchant_patterns), benefit.reset, benefit.notes, benefit.source_url, benefit.uncertain, benefit.in_app_only],
+            JSON.stringify(benefit.merchant_patterns), benefit.reset, benefit.notes, benefit.source_url, benefit.uncertain, benefit.in_app_only,
+            benefit.original_period, benefit.kind, benefit.how_to_use],
         );
       }
     }
@@ -222,7 +266,7 @@ async function loadBenefits() {
   return sql<BenefitRow>(
     `select b.benefit_id, b.account_id, b.name, b.amount, b.period, b.period_amount, b.eligible_merchants,
        b.enrollment_required, b.credit_descriptor_patterns, b.merchant_patterns, b.reset, b.notes, b.source_url,
-       b.uncertain, b.in_app_only, s.manual_used, s.snoozed_until, coalesce(s.dont_care, false) as dont_care
+       b.uncertain, b.in_app_only, b.original_period, b.kind, b.how_to_use, s.manual_used, s.snoozed_until, coalesce(s.dont_care, false) as dont_care
      from card_benefits b left join card_benefit_state s on s.benefit_id = b.benefit_id
      order by b.account_id, b.name`,
   );
@@ -235,6 +279,9 @@ export async function getCardBenefits(year?: number) {
     "select account_id, name, mask, product, annual_fee, earn_rates from card_benefit_catalog order by name, account_id",
   );
   const benefits = await loadBenefits();
+  const ticks = await sql<{ benefit_id: string; period_start: string; manual_status: ManualStatus }>(
+    "select benefit_id, period_start, manual_status from card_benefit_ticks",
+  );
   const txns = await sql<Txn>(
     `select transaction_id, account_id, txn_date, merchant, merchant_raw, amount
      from transactions where not excluded and txn_date >= $1 and txn_date <= $2
@@ -261,16 +308,21 @@ export async function getCardBenefits(year?: number) {
         );
         const matched = round2(credits.reduce((s, t) => s + Math.abs(t.amount), 0));
         const current = today >= window.start && today <= window.end;
-        const used = round2(Math.min(benefit.period_amount || benefit.amount, current && benefit.manual_used != null ? Math.max(matched, benefit.manual_used) : matched));
+        const tick = ticks.find((row) => row.benefit_id === benefit.benefit_id && row.period_start === window.start);
+        const manualUsed = tick?.manual_status === "used" || tick?.manual_status === "active";
+        const used = round2(Math.min(benefit.period_amount || benefit.amount || 0, manualUsed ? (benefit.period_amount || benefit.amount || 0) : current && benefit.manual_used != null ? Math.max(matched, benefit.manual_used) : matched));
         const available = benefit.period_amount || benefit.amount;
         const last = credits[credits.length - 1] ?? null;
+        const detected = statusOf(used, available, benefit.in_app_only && !manualUsed);
+        const status = tick?.manual_status === "unused" ? "unused" : tick?.manual_status === "unknown" ? "unknown" : manualUsed ? "used" : detected;
         return {
           start: window.start,
           end: window.end,
           used,
           available,
           remaining: round2(Math.max(0, available - used)),
-          status: statusOf(used, available, benefit.in_app_only),
+          status,
+          manual_status: tick?.manual_status ?? null,
           days_left: today < window.start ? diffDays(today, window.end) : Math.max(0, diffDays(today, window.end)),
           last_credit: last ? { transaction_id: last.transaction_id, date: last.txn_date, amount: Math.abs(last.amount), merchant: last.merchant } : null,
           charges: charges.map((t) => ({ transaction_id: t.transaction_id, date: t.txn_date, amount: Math.abs(t.amount), merchant: t.merchant })),
@@ -278,13 +330,22 @@ export async function getCardBenefits(year?: number) {
       });
       const current = periods.find((p) => today >= p.start && today <= p.end) ?? periods[periods.length - 1];
       const usedYtd = round2(periods.filter((p) => p.start <= today || useYear < Number(today.slice(0, 4))).reduce((s, p) => s + p.used, 0));
+      const other = otherPerk(benefit) || benefit.kind !== "credit";
+      const tick = current ? ticks.find((row) => row.benefit_id === benefit.benefit_id && row.period_start === current.start) : undefined;
+      const check = checkIcon(benefit, current?.status ?? "unused", tick?.manual_status ?? null);
       return {
         benefit_id: benefit.benefit_id,
         name: benefit.name,
         amount: benefit.amount,
         period: benefit.period,
+        original_period: benefit.original_period ?? benefit.period,
+        kind: benefit.kind ?? "credit",
+        how_to_use: benefit.how_to_use ?? benefit.notes,
+        cadence: cadenceOf(benefit),
+        check,
+        manual_status: tick?.manual_status ?? null,
         period_amount: benefit.period_amount,
-        annual_value: annualValue(benefit),
+        annual_value: other ? 0 : annualValue(benefit),
         eligible_merchants: asList(benefit.eligible_merchants),
         enrollment_required: benefit.enrollment_required,
         notes: benefit.notes,
@@ -292,14 +353,24 @@ export async function getCardBenefits(year?: number) {
         uncertain: benefit.uncertain,
         in_app_only: benefit.in_app_only,
         dont_care: Boolean(benefit.dont_care),
+        other_perk: other,
         snoozed_until: benefit.snoozed_until,
+        used: current?.used ?? 0,
+        available: current?.available ?? 0,
+        status: tick?.manual_status === "used" || tick?.manual_status === "active" ? "used" : benefit.in_app_only && !tick ? "unknown" : (current?.status ?? "unused"),
         used_ytd: usedYtd,
         current,
         periods,
       };
     });
-    const annualCredit = round2(cardBenefits.reduce((s, b) => s + b.annual_value, 0));
-    const usedYtd = round2(cardBenefits.reduce((s, b) => s + b.used_ytd, 0));
+    const counted = cardBenefits.filter((b) => !b.other_perk);
+    const annualCredit = round2(counted.reduce((s, b) => s + b.annual_value, 0));
+    const usedYtd = round2(counted.reduce((s, b) => s + b.used_ytd, 0));
+    const monthly = cardBenefits.filter((b) => b.kind === "credit" && b.period === "monthly" && !b.dont_care && !b.in_app_only);
+    const checklist = (["Monthly", "Quarterly", "Semiannual", "Annual", "Always-on"] as const).map((group) => ({
+      group,
+      items: cardBenefits.filter((b) => b.cadence === group),
+    })).filter((group) => group.items.length > 0);
     return {
       account_id: card.account_id,
       name: card.name,
@@ -311,11 +382,16 @@ export async function getCardBenefits(year?: number) {
       used_ytd: usedYtd,
       net_of_fee: round2(annualCredit - Number(card.annual_fee)),
       benefits: cardBenefits,
+      checklist,
+      this_month: {
+        captured: monthly.filter((b) => b.status === "used").length,
+        total: monthly.length,
+      },
     };
   });
 
   const expiring = shaped.flatMap((card) => card.benefits.flatMap((benefit) => {
-    if (benefit.dont_care || benefit.in_app_only || !benefit.current) return [];
+    if (benefit.other_perk || benefit.dont_care || benefit.in_app_only || !benefit.current) return [];
     if (benefit.snoozed_until && benefit.snoozed_until >= today) return [];
     if (benefit.current.days_left > 30 || benefit.current.remaining <= 0) return [];
     if (benefit.current.status === "used" || benefit.current.status === "unknown") return [];
@@ -337,7 +413,7 @@ export async function getCardBenefits(year?: number) {
     for (const card of shaped) {
       if (card.account_id === series.account_id) continue;
       for (const benefit of card.benefits) {
-        if (benefit.dont_care) continue;
+        if (benefit.dont_care || benefit.other_perk) continue;
         const patterns = compile(benefits.find((b) => b.benefit_id === benefit.benefit_id)?.merchant_patterns ?? []);
         if (!patterns.some((pattern) => pattern.test(text))) continue;
         routing.push({
@@ -357,12 +433,15 @@ export async function getCardBenefits(year?: number) {
 
   const missingCredits = [];
   for (const benefit of benefits) {
-    if (benefit.in_app_only || benefit.dont_care) continue;
+    if (benefit.in_app_only || benefit.dont_care || !benefit.enrollment_required) continue;
     const merchantPatterns = compile(asList(benefit.merchant_patterns));
     const creditPatterns = compile(asList(benefit.credit_descriptor_patterns));
     if (!merchantPatterns.length) continue;
+    const shapedBenefit = shaped.flatMap((card) => card.benefits).find((b) => b.benefit_id === benefit.benefit_id);
     const charges = txns.filter((t) => t.account_id === benefit.account_id && t.amount < 0 && t.txn_date.startsWith(String(useYear)) && matches(merchantPatterns, t));
     for (const charge of charges) {
+      const period = shapedBenefit?.periods.find((p) => charge.txn_date >= p.start && charge.txn_date <= p.end);
+      if (!period || period.status !== "unused" || period.remaining <= 0) continue;
       const credit = txns.find((t) =>
         t.account_id === benefit.account_id
         && t.amount > 0
@@ -397,8 +476,33 @@ export async function getCardBenefits(year?: number) {
       used_ytd: round2(shaped.reduce((s, c) => s + c.used_ytd, 0)),
       annual_fees: round2(shaped.reduce((s, c) => s + c.annual_fee, 0)),
       net_of_fee: round2(shaped.reduce((s, c) => s + c.net_of_fee, 0)),
+      monthly_captured: shaped.reduce((s, c) => s + c.this_month.captured, 0),
+      monthly_total: shaped.reduce((s, c) => s + c.this_month.total, 0),
     },
   };
+}
+
+function cadenceOf(benefit: Pick<BenefitRow, "kind" | "period">) {
+  if (benefit.kind !== "credit") return "Always-on";
+  if (benefit.period === "monthly") return "Monthly";
+  if (benefit.period === "quarterly") return "Quarterly";
+  if (benefit.period === "semiannual") return "Semiannual";
+  return "Annual";
+}
+
+function checkIcon(benefit: Pick<BenefitRow, "dont_care" | "in_app_only" | "kind">, status: string, manual: ManualStatus | null): CheckIcon {
+  if (benefit.dont_care || manual === "na") return "na";
+  if (manual === "used" || manual === "active" || status === "used") return "used";
+  if (manual === "unknown" || status === "unknown" || benefit.in_app_only) return "unknown";
+  if (benefit.kind !== "credit" && !manual) return "unknown";
+  return "unused";
+}
+
+function periodStartFor(period: string, windows: { start: string; end: string }[]) {
+  const key = period.slice(0, 10);
+  const hit = windows.find((window) => window.start === key || window.start.startsWith(period.slice(0, 7)) || (key >= window.start && key <= window.end));
+  if (!hit) throw badRequest(`No period matches ${period}`);
+  return hit.start;
 }
 
 export async function patchCardBenefit(id: string, input: {
@@ -406,9 +510,25 @@ export async function patchCardBenefit(id: string, input: {
   snoozed_until?: string | null;
   dont_care?: boolean;
   note?: string | null;
+  period?: string;
+  manual_status?: string | null;
 }) {
-  const [benefit] = await sql("select benefit_id from card_benefits where benefit_id = $1", [id]);
+  const [benefit] = await sql<BenefitRow>("select benefit_id, period, reset from card_benefits where benefit_id = $1", [id]);
   if (!benefit) throw notFound("Card benefit");
+  if (input.manual_status !== undefined) {
+    if (!input.period) throw badRequest("Send period with manual_status");
+    if (input.manual_status !== null && !MANUAL_STATUSES.includes(input.manual_status as ManualStatus)) throw badRequest(`Unknown manual_status: ${input.manual_status}`);
+    const today = await getToday();
+    const start = periodStartFor(input.period, benefitPeriods(benefit.period, Number(today.slice(0, 4)), benefit.reset));
+    if (input.manual_status === null) await sql("delete from card_benefit_ticks where benefit_id = $1 and period_start = $2", [id, start]);
+    else {
+      await sql(
+        `insert into card_benefit_ticks (benefit_id, period_start, manual_status) values ($1, $2, $3)
+         on conflict (benefit_id, period_start) do update set manual_status = excluded.manual_status`,
+        [id, start, input.manual_status],
+      );
+    }
+  }
   await sql(
     `insert into card_benefit_state (benefit_id, manual_used, snoozed_until, dont_care, note)
      values ($1, $2, $3, coalesce($4, false), $5)
