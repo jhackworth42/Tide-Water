@@ -1,5 +1,6 @@
 import { addDays, diffDays, rangeStart, type Range } from "@/lib/dates";
 import { isLiability, KINDS, listAccounts, type Kind } from "./accounts";
+import { hiddenHyperliquidAccountIds } from "./holdings-view";
 import { sql } from "./db";
 import { getToday, round2 } from "./settings";
 
@@ -11,8 +12,10 @@ export type NetWorthPoint = { date: string; net: number; assets: number; liabili
  */
 export async function balanceSeries(range: Range, kinds?: Kind[]) {
   const today = await getToday();
-  const accounts = (await listAccounts({ include_inactive: true })).filter(
-    (a) => a.include_in_net_worth && (!kinds || kinds.includes(a.kind)),
+  const listed = await listAccounts({ include_inactive: true });
+  const hidden = hiddenHyperliquidAccountIds(listed);
+  const accounts = listed.filter(
+    (a) => a.include_in_net_worth && (!kinds || kinds.includes(a.kind)) && !hidden.has(a.account_id),
   );
   const byId = new Map(accounts.map((a) => [a.account_id, a]));
   const rows = (

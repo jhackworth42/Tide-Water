@@ -1,7 +1,7 @@
 import type { Range } from "@/lib/dates";
 import { listAccounts, setBalance } from "./accounts";
 import { hyperliquidUsdPrice } from "./chain/hyperliquid";
-import { hyperliquidAddress, isHyperliquid, visibleHoldings } from "./holdings-view";
+import { hiddenHyperliquidAccountIds, isHyperliquid, visibleHoldings } from "./holdings-view";
 import { syncKrakenIfDue } from "./kraken";
 import { closeOn, historicalCloses } from "./prices";
 import { BENCHMARKS, benchmarkCloses, indexTo, type BenchmarkId } from "./benchmarks";
@@ -55,31 +55,37 @@ const CRYPTO_VENUE = /coinbase|kraken|hyperliquid/i;
 const missingPrice = (row: { quantity: number | null; price: number | null; value: number }) =>
   Boolean(row.quantity) && !((row.price ?? 0) > 0 && row.value > 0);
 
-async function priceMissing(rows: { asset: string; asset_class: string; account_id: string | null; institution: string | null; account_name: string | null; quantity: number | null; price: number | null; value: number; cost_basis?: number | null; snapshot_date: string }[]) {
+async function priceMissing(rows: { asset: string; asset_class: string; account_id: string | null; institution: string | null; account_name: string | null; source?: string | null; quantity: number | null; price: number | null; value: number; cost_basis?: number | null; snapshot_date: string }[]) {
   const today = await getToday();
   const repaired = new Set<string>();
   for (const row of rows) {
-    if (!missingPrice(row) || !row.quantity) continue;
     const hyperliquid = isHyperliquid(row);
+    // Perp value is open profit or loss, and vault and staked rows are not spot tokens.
+    const spotHolding = hyperliquid && !/-PERP$/i.test(row.asset) && row.asset.toUpperCase() !== "HL-VAULTS" && !/-STAKED$/i.test(row.asset);
+    if (!row.quantity) continue;
+    if (!spotHolding && !missingPrice(row)) continue;
     const crypto = hyperliquid || row.asset_class === "Crypto" || CRYPTO.has(row.asset.toUpperCase()) || CRYPTO_VENUE.test(`${row.institution ?? ""} ${row.account_name ?? ""}`);
     if (!crypto) continue;
     let price: number | null = null;
-    if (hyperliquid) {
+    if (spotHolding) {
       try { price = await hyperliquidUsdPrice(row.asset); } catch { price = null; }
+    } else if (!missingPrice(row)) {
+      continue;
     }
-    if (price == null) {
+    if (price == null && !hyperliquid) {
       const { closes, cash } = await historicalCloses(row.asset, row.snapshot_date || today, today, { crypto: true });
       price = cash ? null : closeOn(closes, today)?.close ?? null;
     }
     if (price == null || !(price > 0)) continue;
+    if (row.price === price && row.value === round2(row.quantity * price)) continue;
     row.price = price;
     row.value = round2(row.quantity * price);
     if (row.account_id) repaired.add(row.account_id);
     if (row.account_id) {
       await sql(
         `update positions_snapshots set price = $4, value_usd = $5
-         where account_id = $1 and snapshot_date = $2 and asset = $3`,
-        [row.account_id, row.snapshot_date, row.asset, price, row.value],
+         where account_id = $1 and snapshot_date = $2 and upper(asset) = any($3::varchar[])`,
+        [row.account_id, row.snapshot_date, [row.asset.toUpperCase(), ({ BTC: "UBTC", ETH: "UETH", SOL: "USOL" } as Record<string, string>)[row.asset.toUpperCase()] ?? row.asset.toUpperCase()], price, row.value],
       );
     }
   }
@@ -94,14 +100,14 @@ async function priceMissing(rows: { asset: string; asset_class: string; account_
 export async function getHoldings(filter: { account_id?: string; asset_class?: string } = {}): Promise<Holding[]> {
   await syncKrakenIfDue();
   type Row = Omit<Holding, "asset_class" | "gain" | "gain_pct" | "change" | "weight" | "portfolio_weight" | "sector"> & {
-    asset_class: string | null; prev_value: number | null; ledger_name: string | null;
+    asset_class: string | null; prev_value: number | null; ledger_name: string | null; source: string | null;
   };
   const rows = await sql<Row>(
     `with latest as (select account_id, max(snapshot_date) as d from positions_snapshots group by account_id),
       prior as (select p.account_id, max(p.snapshot_date) as d from positions_snapshots p
         join latest l on l.account_id is not distinct from p.account_id and p.snapshot_date < l.d group by p.account_id)
      select p.asset, p.asset_name, p.account_id, coalesce(pr.nickname, a.account_name, p.account_name) as account_name,
-       p.account_name as ledger_name,
+       p.account_name as ledger_name, coalesce(p.source, a.source) as source,
        coalesce(a.institution, p.institution) as institution, p.quantity, p.price, coalesce(p.value_usd, 0) as value,
        p.cost_basis_usd as cost_basis, p.snapshot_date,
        case when a.source = 'wallet' then case when p.asset like '%-PERP' then 'Perps' else 'Crypto' end
@@ -136,10 +142,10 @@ export async function getHoldings(filter: { account_id?: string; asset_class?: s
   const total = shaped.reduce((s, h) => s + h.value, 0);
   const accounts = await listAccounts();
   const portfolio = accounts
-    .filter((a) => (a.kind === "investment" || a.kind === "crypto") && (!filter.account_id || a.account_id === filter.account_id))
+    .filter((a) => (a.kind === "investment" || a.kind === "crypto") && !hiddenHyperliquidAccountIds(accounts).has(a.account_id) && (!filter.account_id || a.account_id === filter.account_id))
     .reduce((s, a) => s + a.balance, 0);
   const base = portfolio > 0 ? portfolio : total;
-  return shaped.map(({ ledger_name: _ledger, ...h }) => ({
+  return shaped.map(({ ledger_name: _ledger, source: _source, ...h }) => ({
     ...h,
     weight: total > 0 ? h.value / total : 0,
     portfolio_weight: base > 0 ? h.value / base : 0,
@@ -162,17 +168,9 @@ export type AccountCoverage = {
 export async function accountCoverage(accountId?: string): Promise<AccountCoverage[]> {
   const holdings = await getHoldings();
   const accounts = await listAccounts();
-  const held = new Set(holdings.map((h) => h.account_id));
-  const keptAddress = new Set(accounts.flatMap((a) => {
-    const address = hyperliquidAddress(`${a.account_id} ${a.account_name} ${a.institution}`);
-    return address && held.has(a.account_id) ? [address] : [];
-  }));
+  const hidden = hiddenHyperliquidAccountIds(accounts);
   return accounts
-    .filter((a) => {
-      if (!(a.kind === "investment" || a.kind === "crypto") || (accountId && a.account_id !== accountId)) return false;
-      const address = hyperliquidAddress(`${a.account_id} ${a.account_name} ${a.institution}`);
-      return !(address && keptAddress.has(address) && !held.has(a.account_id));
-    })
+    .filter((a) => (a.kind === "investment" || a.kind === "crypto") && !hidden.has(a.account_id) && (!accountId || a.account_id === accountId))
     .map((a) => {
       const rows = holdings.filter((h) => h.account_id === a.account_id);
       const holdings_value = round2(rows.reduce((s, h) => s + h.value, 0));
@@ -282,7 +280,8 @@ export async function getPortfolio(range: Range = "6M", opts: { account_id?: str
   ]);
   const holdings = allHoldings;
   const today = series.today;
-  const invested = accounts.filter((a) => (a.kind === "investment" || a.kind === "crypto") && (!opts.account_id || a.account_id === opts.account_id));
+  const hidden = hiddenHyperliquidAccountIds(accounts);
+  const invested = accounts.filter((a) => (a.kind === "investment" || a.kind === "crypto") && !hidden.has(a.account_id) && (!opts.account_id || a.account_id === opts.account_id));
   const points = opts.account_id
     ? await accountPoints(opts.account_id, series.points.map((p) => p.date))
     : series.points;

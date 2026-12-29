@@ -49,28 +49,64 @@ test("Coinbase crypto holdings keep the unofficial ticker, price and cost basis"
 test("Hyperliquid keeps the priced holdings and drops the zero-dollar copy and MAX", async () => {
   await call("POST", "/sync/batch", {
     source: "wallet",
-    accounts: [{ account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", account_type: "crypto" }],
+    accounts: [{ account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x1111…2222", account_type: "crypto" }],
     positions: [
-      { snapshot_date: "2026-12-28", account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", asset: "HYPE", quantity: 144.96, price: 20, value_usd: 2899.2 },
-      { snapshot_date: "2026-12-28", account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", asset: "USDC", quantity: 10, price: 1, value_usd: 10 },
+      { snapshot_date: "2026-12-28", account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x1111…2222", asset: "HYPE", quantity: 144.96, price: 20, value_usd: 2899.2 },
+      { snapshot_date: "2026-12-28", account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x1111…2222", asset: "USDC", quantity: 10, price: 1, value_usd: 10 },
     ],
   });
   await call("POST", "/sync/batch", {
     source: "hyperliquid",
-    accounts: [{ account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", account_type: "crypto" }],
+    accounts: [{ account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x1111…2222", account_type: "crypto" }],
     positions: [
-      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "HYPE", quantity: 144.96, price: 0, value_usd: 0 },
-      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "USDC", quantity: 10, price: 0, value_usd: 0 },
-      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "MAX", quantity: 1000, price: 0, value_usd: 0 },
+      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x1111…2222", asset: "HYPE", quantity: 144.96, price: 0, value_usd: 0 },
+      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x1111…2222", asset: "USDC", quantity: 10, price: 0, value_usd: 0 },
+      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x1111…2222", asset: "MAX", quantity: 1000, price: 0, value_usd: 0 },
     ],
   });
   const holdings = (await call("GET", "/holdings")).body.items as { account_id: string; asset: string; value: number }[];
   const mine = holdings.filter((h) => h.account_id === "hl-wallet" || h.account_id === "hl-copy");
   expect(mine.map((h) => h.asset).sort()).toEqual(["HYPE", "USDC"]);
-  expect(mine.every((h) => h.account_id === "hl-wallet" && h.value > 0)).toBe(true);
+  expect(mine.every((h) => h.account_id === "hl-copy" && h.value > 0)).toBe(true);
   const portfolio = (await call("GET", "/investments")).body;
-  expect(portfolio.accounts.some((a: { account_id: string }) => a.account_id === "hl-copy")).toBe(false);
+  expect(portfolio.accounts.some((a: { account_id: string }) => a.account_id === "hl-wallet")).toBe(false);
+  expect(portfolio.holdings.filter((h: { asset: string; account_name: string }) => h.asset === "HYPE" && /0x1111/.test(h.account_name))).toHaveLength(1);
   expect(portfolio.holdings.some((h: { asset: string }) => h.asset === "MAX")).toBe(false);
+});
+
+test("one Hyperliquid address keeps the canonical source, with UBTC named BTC and one HYPE price", async () => {
+  await call("POST", "/sync/batch", {
+    source: "wallet",
+    accounts: [{ account_id: "wallet_hl", institution: "Hyperliquid", account_name: "Hyperliquid — 0x6f65abcd099d", account_type: "crypto", balance: 12000 }],
+    positions: [
+      { snapshot_date: "2026-12-29", account_id: "wallet_hl", institution: "Hyperliquid", account_name: "Hyperliquid — 0x6f65abcd099d", asset: "HYPE", quantity: 144.962, price: 68.93, value_usd: 9992.31 },
+      { snapshot_date: "2026-12-29", account_id: "wallet_hl", institution: "Hyperliquid", account_name: "Hyperliquid — 0x6f65abcd099d", asset: "UBTC", quantity: 0.01916, price: 49060, value_usd: 939.99 },
+      { snapshot_date: "2026-12-29", account_id: "wallet_hl", institution: "Hyperliquid", account_name: "Hyperliquid — 0x6f65abcd099d", asset: "USDC", quantity: 4.09, price: 1, value_usd: 4.09 },
+    ],
+  });
+  await call("POST", "/sync/batch", {
+    source: "hyperliquid",
+    accounts: [{ account_id: "hyperliquid:0x6f65abcd099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", account_type: "crypto", balance: 11000 }],
+    positions: [
+      { snapshot_date: "2026-12-29", account_id: "hyperliquid:0x6f65abcd099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "HYPE", quantity: 144.962, price: 64.53, value_usd: 9353.97 },
+      { snapshot_date: "2026-12-29", account_id: "hyperliquid:0x6f65abcd099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "BTC", quantity: 0.01916, price: 48003, value_usd: 919.74 },
+      { snapshot_date: "2026-12-29", account_id: "hyperliquid:0x6f65abcd099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "USDC", quantity: 4.09, price: 1, value_usd: 4.09 },
+      { snapshot_date: "2026-12-29", account_id: "hyperliquid:0x6f65abcd099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "USDH", quantity: 1, price: 1, value_usd: 1 },
+    ],
+  });
+  const portfolio = (await call("GET", "/investments")).body;
+  const rows = portfolio.holdings.filter((h: { account_id: string }) => h.account_id === "wallet_hl" || h.account_id === "hyperliquid:0x6f65abcd099d");
+  expect(rows.filter((h: { asset: string }) => h.asset === "HYPE")).toHaveLength(1);
+  expect(portfolio.holdings.filter((h: { asset: string; account_name: string | null }) => h.asset === "HYPE" && /0x6f65/.test(h.account_name ?? ""))).toHaveLength(1);
+  expect(rows.every((h: { account_id: string }) => h.account_id === "hyperliquid:0x6f65abcd099d")).toBe(true);
+  expect(rows.some((h: { asset: string }) => h.asset === "UBTC")).toBe(false);
+  expect(rows.find((h: { asset: string }) => h.asset === "BTC")).toMatchObject({ quantity: 0.01916 });
+  const hype = rows.find((h: { asset: string }) => h.asset === "HYPE");
+  expect(hype.price).toBeGreaterThan(1);
+  expect(hype.price).not.toBe(68.93);
+  expect(rows.find((h: { asset: string }) => h.asset === "USDC")).toMatchObject({ price: 1 });
+  expect(rows.find((h: { asset: string }) => h.asset === "USDH")).toMatchObject({ price: 1 });
+  expect(portfolio.accounts.some((a: { account_id: string }) => a.account_id === "wallet_hl")).toBe(false);
 });
 
 test("an unpriced Hyperliquid set is valued at the spot price and stablecoins at $1", async () => {

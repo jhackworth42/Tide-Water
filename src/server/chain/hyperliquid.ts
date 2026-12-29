@@ -186,24 +186,36 @@ async function readTrades(user: string, signal?: AbortSignal): Promise<Record<st
 }
 
 const STABLE_USD = new Set(["USDC", "USDH", "USDT", "USDT0", "USDE"]);
+const SPOT_ALIAS: Record<string, string> = { BTC: "UBTC", ETH: "UETH", SOL: "USOL" };
+let spotCache: { at: number; prices: Map<string, number> } | null = null;
+
+async function spotPrices(signal?: AbortSignal) {
+  if (spotCache && Date.now() - spotCache.at < 20_000) return spotCache.prices;
+  const [meta, contexts] = await info<SpotMeta>({ type: "spotMetaAndAssetCtxs" }, signal);
+  const names = new Map(meta.tokens.map((t) => [t.index, t.name]));
+  const markets = new Map(contexts.map((c) => [c.coin, c]));
+  const best = new Map<string, { price: number; volume: number }>();
+  for (const { name, tokens: [base, quote] } of meta.universe) {
+    const symbol = names.get(base);
+    if (!symbol || names.get(quote) !== "USDC") continue;
+    const market = markets.get(name);
+    const price = Number(market?.midPx);
+    const volume = Number(market?.dayNtlVlm ?? 0);
+    if (!(price > 0)) continue;
+    const prev = best.get(symbol);
+    if (!prev || volume > prev.volume) best.set(symbol, { price, volume });
+  }
+  const prices = new Map([...best].map(([symbol, row]) => [symbol, row.price]));
+  spotCache = { at: Date.now(), prices };
+  return prices;
+}
 
 /** USD price from the USDC spot market with the most volume. Stablecoins are $1. */
 export async function hyperliquidUsdPrice(asset: string, signal?: AbortSignal) {
   const symbol = asset.toUpperCase().replace(/-PERP$/, "");
   if (STABLE_USD.has(symbol)) return 1;
-  const [meta, contexts] = await info<SpotMeta>({ type: "spotMetaAndAssetCtxs" }, signal);
-  const names = new Map(meta.tokens.map((t) => [t.index, t.name]));
-  const markets = new Map(contexts.map((c) => [c.coin, c]));
-  let best: { price: number; volume: number } | null = null;
-  for (const { name, tokens: [base, quote] } of meta.universe) {
-    if (names.get(base) !== symbol || names.get(quote) !== "USDC") continue;
-    const market = markets.get(name);
-    const price = Number(market?.midPx);
-    const volume = Number(market?.dayNtlVlm ?? 0);
-    if (!(price > 0)) continue;
-    if (!best || volume > best.volume) best = { price, volume };
-  }
-  return best?.price ?? null;
+  const prices = await spotPrices(signal);
+  return prices.get(symbol) ?? prices.get(SPOT_ALIAS[symbol] ?? "") ?? null;
 }
 
 export async function readHyperliquid(user: string, signal?: AbortSignal): Promise<WalletRead> {

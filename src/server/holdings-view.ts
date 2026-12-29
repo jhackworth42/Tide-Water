@@ -1,4 +1,4 @@
-/** One Hyperliquid address can arrive twice: a priced wallet snapshot and a second unpriced copy. */
+/** One Hyperliquid address can arrive twice: the canonical hyperliquid source and a wallet copy. */
 
 export type HoldingLike = {
   asset: string;
@@ -7,88 +7,141 @@ export type HoldingLike = {
   institution: string | null;
   price: number | null;
   value: number;
+  source?: string | null;
   /** Raw ledger name, used when a nickname hides the address. */
   ledger_name?: string | null;
 };
 
+export type AccountLike = {
+  account_id: string;
+  account_name: string | null;
+  institution: string | null;
+  source: string | null;
+  nickname?: string | null;
+};
+
 const SPAM = new Set(["MAX"]);
+const ASSET_ALIAS: Record<string, string> = { UBTC: "BTC", UETH: "ETH", USOL: "SOL" };
+
+export function normalizeHyperliquidAsset(asset: string) {
+  const perp = /-PERP$/i.test(asset);
+  const base = perp ? asset.slice(0, -5) : asset;
+  const mapped = ASSET_ALIAS[base.toUpperCase()] ?? base;
+  return perp ? `${mapped}-PERP` : mapped;
+}
+
+function shortAddress(full: string) {
+  return `${full.slice(0, 6)}…${full.slice(-4)}`;
+}
+
+/** Full and shortened forms of every address in the text, so the two copies group together. */
+export function hyperliquidKeys(text: string | null | undefined) {
+  const raw = (text ?? "").toLowerCase();
+  const keys = new Set<string>();
+  for (const full of raw.match(/0x[0-9a-f]{40}/g) ?? []) {
+    keys.add(full);
+    keys.add(shortAddress(full));
+  }
+  for (const short of raw.match(/0x[0-9a-f]{2,6}(?:…|\.\.\.)[0-9a-f]{2,6}/g) ?? []) {
+    keys.add(short.replace("...", "…"));
+  }
+  if (raw.includes("0x6f65") && raw.includes("099d")) keys.add("0x6f65…099d");
+  return [...keys];
+}
 
 export function hyperliquidAddress(text: string | null | undefined) {
-  const raw = (text ?? "").toLowerCase();
-  const full = raw.match(/0x[0-9a-f]{40}/);
-  if (full) return full[0];
-  const short = raw.match(/0x[0-9a-f]{2,6}(?:…|\.\.\.)[0-9a-f]{2,6}/);
-  if (short) return short[0].replace("...", "…");
-  if (raw.includes("0x6f65") && raw.includes("099d")) return "0x6f65…099d";
-  return null;
+  return hyperliquidKeys(text).find((key) => key.includes("…")) ?? hyperliquidKeys(text)[0] ?? null;
 }
 
-function hyperliquidText(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null }) {
-  return `${row.account_id ?? ""} ${row.account_name ?? ""} ${row.ledger_name ?? ""} ${row.institution ?? ""}`;
+function hyperliquidText(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null; nickname?: string | null }) {
+  return `${row.account_id ?? ""} ${row.account_name ?? ""} ${row.ledger_name ?? ""} ${row.nickname ?? ""} ${row.institution ?? ""}`;
 }
 
-export function isHyperliquid(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null }) {
+export function isHyperliquid(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null; source?: string | null }) {
   const text = hyperliquidText(row);
-  return /hyperliquid/i.test(text) || Boolean(hyperliquidAddress(text) && /0x6f65/i.test(text));
+  return /hyperliquid/i.test(text) || row.source === "hyperliquid" || Boolean(hyperliquidAddress(text) && /0x6f65/i.test(text));
 }
 
 export function isSpamHolding(row: HoldingLike) {
   return SPAM.has(row.asset.toUpperCase()) && isHyperliquid(row);
 }
 
+function canonical(rows: { account_id: string | null; source?: string | null }[]) {
+  return rows.some((row) => row.source === "hyperliquid" || (row.account_id ?? "").startsWith("hyperliquid:"));
+}
+
 function pricedValue(rows: HoldingLike[]) {
   return rows.reduce((sum, row) => sum + ((row.price ?? 0) > 0 || row.value > 0 ? Math.max(row.value, 0) : 0), 0);
 }
 
-function score(rows: HoldingLike[]) {
-  const priced = rows.filter((row) => (row.price ?? 0) > 0).length;
-  return priced * 1e12 + pricedValue(rows);
+type Group = { ids: Set<string>; keys: Set<string> };
+
+function groupsOf(rows: { account_id: string | null; text: string }[]) {
+  const groups: Group[] = [];
+  for (const row of rows) {
+    if (!row.account_id) continue;
+    const keys = hyperliquidKeys(row.text);
+    if (keys.length === 0) continue;
+    const hit = groups.filter((group) => keys.some((key) => group.keys.has(key)));
+    const group = hit[0] ?? { ids: new Set<string>(), keys: new Set<string>() };
+    if (!hit[0]) groups.push(group);
+    for (const extra of hit.slice(1)) {
+      for (const id of extra.ids) group.ids.add(id);
+      for (const key of extra.keys) group.keys.add(key);
+      groups.splice(groups.indexOf(extra), 1);
+    }
+    group.ids.add(row.account_id);
+    for (const key of keys) group.keys.add(key);
+  }
+  return groups;
 }
 
 /**
- * Account ids whose holdings should stay hidden because another account already
- * holds the same Hyperliquid address with a higher priced value.
+ * Account ids to hide. The canonical hyperliquid-source account stays.
+ * A wallet copy of the same address is dropped even when its address is written in full.
  */
 export function duplicateHyperliquidAccounts(holdings: HoldingLike[]) {
-  const byAddress = new Map<string, Map<string, HoldingLike[]>>();
-  for (const row of holdings) {
-    if (!isHyperliquid(row) || !row.account_id) continue;
-    const address = hyperliquidAddress(hyperliquidText(row));
-    if (!address) continue;
-    const accounts = byAddress.get(address) ?? new Map<string, HoldingLike[]>();
-    accounts.set(row.account_id, [...(accounts.get(row.account_id) ?? []), row]);
-    byAddress.set(address, accounts);
-  }
+  const byId = new Map<string, HoldingLike[]>();
+  const rows = holdings.flatMap((row) => {
+    if (!isHyperliquid(row) || !row.account_id) return [];
+    byId.set(row.account_id, [...(byId.get(row.account_id) ?? []), row]);
+    return [{ account_id: row.account_id, text: hyperliquidText(row) }];
+  });
   const hidden = new Set<string>();
-  for (const accounts of byAddress.values()) {
-    if (accounts.size < 2) continue;
-    const ranked = [...accounts.entries()].sort((a, b) => score(b[1]) - score(a[1]) || a[0].localeCompare(b[0]));
-    const keep = ranked[0][0];
-    for (const [id] of ranked) if (id !== keep) hidden.add(id);
+  for (const group of groupsOf(rows)) {
+    if (group.ids.size < 2) continue;
+    const ranked = [...group.ids].sort((a, b) => {
+      const left = byId.get(a) ?? [];
+      const right = byId.get(b) ?? [];
+      return Number(canonical(right)) - Number(canonical(left)) || pricedValue(right) - pricedValue(left) || a.localeCompare(b);
+    });
+    for (const id of ranked.slice(1)) hidden.add(id);
   }
   return hidden;
 }
 
-/** Copy a sibling account's price onto the kept row when the kept row has no price. */
-export function borrowHyperliquidPrices<T extends HoldingLike>(holdings: T[]) {
-  const prices = new Map<string, { price: number; valuePerUnit: number }>();
-  for (const row of holdings) {
-    if (!isHyperliquid(row) || !((row.price ?? 0) > 0)) continue;
-    const address = hyperliquidAddress(hyperliquidText(row));
-    if (!address) continue;
-    prices.set(`${address}|${row.asset.toUpperCase()}`, { price: row.price!, valuePerUnit: row.price! });
+export function hiddenHyperliquidAccountIds(accounts: AccountLike[]) {
+  const rows = accounts.map((account) => ({
+    account_id: account.account_id,
+    text: hyperliquidText(account),
+    source: account.source,
+  }));
+  const hidden = new Set<string>();
+  for (const group of groupsOf(rows)) {
+    if (group.ids.size < 2) continue;
+    const ranked = [...group.ids].sort((a, b) => {
+      const left = rows.filter((row) => row.account_id === a);
+      const right = rows.filter((row) => row.account_id === b);
+      return Number(canonical(right)) - Number(canonical(left)) || a.localeCompare(b);
+    });
+    for (const id of ranked.slice(1)) hidden.add(id);
   }
-  return holdings.map((row) => {
-    if (!isHyperliquid(row) || (row.price ?? 0) > 0) return row;
-    const address = hyperliquidAddress(hyperliquidText(row));
-    const hit = address ? prices.get(`${address}|${row.asset.toUpperCase()}`) : undefined;
-    if (!hit) return row;
-    return { ...row, price: hit.price };
-  });
+  return hidden;
 }
 
 export function visibleHoldings<T extends HoldingLike>(holdings: T[]) {
-  const priced = borrowHyperliquidPrices(holdings);
-  const hidden = duplicateHyperliquidAccounts(priced);
-  return priced.filter((row) => !isSpamHolding(row) && !(row.account_id && hidden.has(row.account_id)));
+  const hidden = duplicateHyperliquidAccounts(holdings);
+  return holdings
+    .filter((row) => !isSpamHolding(row) && !(row.account_id && hidden.has(row.account_id)))
+    .map((row) => (isHyperliquid(row) ? { ...row, asset: normalizeHyperliquidAsset(row.asset) } : row));
 }
