@@ -185,6 +185,27 @@ async function readTrades(user: string, signal?: AbortSignal): Promise<Record<st
   });
 }
 
+const STABLE_USD = new Set(["USDC", "USDH", "USDT", "USDT0", "USDE"]);
+
+/** USD price from the USDC spot market with the most volume. Stablecoins are $1. */
+export async function hyperliquidUsdPrice(asset: string, signal?: AbortSignal) {
+  const symbol = asset.toUpperCase().replace(/-PERP$/, "");
+  if (STABLE_USD.has(symbol)) return 1;
+  const [meta, contexts] = await info<SpotMeta>({ type: "spotMetaAndAssetCtxs" }, signal);
+  const names = new Map(meta.tokens.map((t) => [t.index, t.name]));
+  const markets = new Map(contexts.map((c) => [c.coin, c]));
+  let best: { price: number; volume: number } | null = null;
+  for (const { name, tokens: [base, quote] } of meta.universe) {
+    if (names.get(base) !== symbol || names.get(quote) !== "USDC") continue;
+    const market = markets.get(name);
+    const price = Number(market?.midPx);
+    const volume = Number(market?.dayNtlVlm ?? 0);
+    if (!(price > 0)) continue;
+    if (!best || volume > best.volume) best = { price, volume };
+  }
+  return best?.price ?? null;
+}
+
 export async function readHyperliquid(user: string, signal?: AbortSignal): Promise<WalletRead> {
   const section = async (key: string, label: string, read: () => Promise<Held[]>): Promise<Section> => {
     try {

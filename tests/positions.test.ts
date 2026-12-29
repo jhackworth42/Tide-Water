@@ -73,6 +73,27 @@ test("Hyperliquid keeps the priced holdings and drops the zero-dollar copy and M
   expect(portfolio.holdings.some((h: { asset: string }) => h.asset === "MAX")).toBe(false);
 });
 
+test("an unpriced Hyperliquid set is valued at the spot price and stablecoins at $1", async () => {
+  await call("POST", "/sync/batch", {
+    source: "hyperliquid",
+    accounts: [{ account_id: "hl-bare", institution: "Hyperliquid", account_name: "Hyperliquid 0xabcd…1234", account_type: "crypto", balance: 920.59 }],
+    positions: [
+      { snapshot_date: "2026-12-29", account_id: "hl-bare", institution: "Hyperliquid", account_name: "Hyperliquid 0xabcd…1234", asset: "HYPE", quantity: 144.96, price: 0, value_usd: 0, cost_basis_usd: 4979.64 },
+      { snapshot_date: "2026-12-29", account_id: "hl-bare", institution: "Hyperliquid", account_name: "Hyperliquid 0xabcd…1234", asset: "USDC", quantity: 4.09, price: 0, value_usd: 0 },
+      { snapshot_date: "2026-12-29", account_id: "hl-bare", institution: "Hyperliquid", account_name: "Hyperliquid 0xabcd…1234", asset: "USDH", quantity: 2, price: 0, value_usd: 0 },
+    ],
+  });
+  const holdings = (await call("GET", "/holdings?account_id=hl-bare")).body.items as { asset: string; price: number; value: number; cost_basis: number | null }[];
+  const hype = holdings.find((h) => h.asset === "HYPE");
+  const usdc = holdings.find((h) => h.asset === "USDC");
+  const usdh = holdings.find((h) => h.asset === "USDH");
+  expect(hype?.price).toBeGreaterThan(1);
+  expect(hype?.value).toBeGreaterThan(1000);
+  expect(hype?.cost_basis).toBe(4979.64);
+  expect(usdc).toMatchObject({ price: 1, value: 4.09 });
+  expect(usdh).toMatchObject({ price: 1, value: 2 });
+});
+
 test("Kraken stays idle without keys and records balances and trades when the key is set", async () => {
   const idle = await call("POST", "/exchanges/sync", {});
   expect(idle.status).toBe(200);
