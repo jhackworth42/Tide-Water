@@ -116,6 +116,7 @@ test("MCP lists every tool, runs them, and reports failures as tool errors", asy
     "list_card_credits", "get_portfolio_holdings", "query_trades", "list_securities", "list_security_lots", "get_investment_performance", "get_investment_counterfactual",
     "upsert_sync_batch", "update_transaction", "create_category_rule",
     "list_wallets", "add_wallet", "sync_wallets", "update_recurring", "detect_recurring",
+    "list_reimbursements", "update_reimbursement", "match_reimbursements", "list_opportunities", "create_opportunity", "update_opportunity",
   ]);
   const run = async (name: string, args: object = {}) =>
     (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args } })).body.result;

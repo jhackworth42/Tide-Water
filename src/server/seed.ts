@@ -484,7 +484,9 @@ export function ensureSeeded(): Promise<void> {
         seeded = true;
       }
     });
-    if (seeded) await syncDetected();
+    if (seeded) {
+      await syncDetected();
+    }
   })().catch((e: unknown) => {
     flag.sampleReady = undefined;
     throw e;
@@ -531,7 +533,7 @@ export async function eraseAll(confirm: string) {
     await q(LOCK);
     for (const table of [
       "transactions", "balance_history", "positions_snapshots", "trades", "cash_flows", "card_credits", "category_rules",
-      "budgets", "recurring_items", "goals", "asset_meta", "ingest_runs", "wallets", "accounts",
+      "reimbursements", "opportunities", "budgets", "recurring_items", "goals", "asset_meta", "ingest_runs", "wallets", "accounts",
     ]) await q(`delete from ${table}`);
     await setSetting("sample_state", "cleared", q);
   });

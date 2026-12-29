@@ -15,7 +15,9 @@ import * as investments from "../investments";
 import * as securities from "../securities";
 import { getNetWorth } from "../networth";
 import { getOverview } from "../overview";
+import * as opportunities from "../opportunities";
 import * as recurring from "../recurring";
+import * as reimbursements from "../reimbursements";
 import * as rules from "../rules";
 import * as seed from "../seed";
 import { getSetting, getToday, setSetting } from "../settings";
@@ -202,8 +204,52 @@ route({ method: "POST", path: "/recurrings/detect", tag: "Recurring", summary: "
   description: "Deterministic merchant, amount, and cadence rules over the full transaction history. Safe to call again. The Recurring page reads the saved rows.",
   handler: () => recurring.detectAndSave() });
 route({ method: "PATCH", path: "/recurrings/{recurring_id}", tag: "Recurring", summary: "Track, ignore, or rename a recurring series",
-  body: z.object({ action: z.enum(["track", "ignore"]).optional(), name: z.string().min(1).max(100).optional() }),
+  body: z.object({
+    action: z.enum(["track", "ignore"]).optional(),
+    name: z.string().min(1).max(100).optional(),
+    reimbursable: z.boolean().optional(),
+    reimburser: z.string().max(100).nullable().optional(),
+    unused: z.boolean().optional(),
+  }),
   handler: ({ params, body }) => recurring.patchRecurring(params.recurring_id, body) });
+route({ method: "GET", path: "/reimbursements", tag: "Recurring", summary: "Employer reimbursement items",
+  query: z.object({ status: z.enum(["due", "submitted", "reimbursed", "written_off"]).optional() }),
+  handler: ({ query }) => reimbursements.listReimbursements(query.status) });
+route({ method: "POST", path: "/reimbursements/match", tag: "Recurring", summary: "Match reimbursement deposits",
+  description: "Auto-matches submitted items to an incoming deposit, or links the given items to one deposit.",
+  body: z.object({ deposit_transaction_id: z.string().optional(), reimbursement_ids: z.array(z.string()).optional() }),
+  handler: ({ body }) => reimbursements.matchReimbursements(body) });
+route({ method: "PATCH", path: "/reimbursements/{reimbursement_id}", tag: "Recurring", summary: "Update a reimbursement item",
+  body: z.object({
+    status: z.enum(["due", "submitted", "reimbursed", "written_off"]).optional(),
+    note: z.string().max(2000).nullable().optional(),
+    report_id: z.string().max(100).nullable().optional(),
+    deposit_transaction_id: z.string().nullable().optional(),
+  }),
+  handler: ({ params, body }) => reimbursements.patchReimbursement(params.reimbursement_id, body) });
+route({ method: "GET", path: "/opportunities", tag: "Recurring", summary: "Savings opportunities",
+  query: z.object({ status: z.enum(["open", "done", "dismissed"]).optional() }),
+  handler: ({ query }) => opportunities.listOpportunities(query.status) });
+route({ method: "POST", path: "/opportunities", tag: "Recurring", summary: "Add a savings opportunity",
+  body: z.object({
+    series_id: z.string().nullable().optional(),
+    title: z.string().min(1).max(200),
+    detail: z.string().max(2000).nullable().optional(),
+    est_monthly_savings: z.number().min(0).optional(),
+    action_url: z.string().max(500).nullable().optional(),
+    status: z.enum(["open", "done", "dismissed"]).optional(),
+  }),
+  handler: ({ body }) => opportunities.createOpportunity(body) });
+route({ method: "PATCH", path: "/opportunities/{opportunity_id}", tag: "Recurring", summary: "Update a savings opportunity",
+  body: z.object({
+    title: z.string().min(1).max(200).optional(),
+    detail: z.string().max(2000).nullable().optional(),
+    est_monthly_savings: z.number().min(0).optional(),
+    action_url: z.string().max(500).nullable().optional(),
+    status: z.enum(["open", "done", "dismissed"]).optional(),
+    series_id: z.string().nullable().optional(),
+  }),
+  handler: ({ params, body }) => opportunities.patchOpportunity(params.opportunity_id, body) });
 route({ method: "GET", path: "/recurring/upcoming", tag: "Recurring", summary: "Due dates in the coming days",
   query: z.object({ days: s.int(1, 366).optional() }),
   handler: async ({ query }) => ({ items: recurring.upcomingFrom(await recurring.listRecurring("active"), query.days ?? 30) }) });

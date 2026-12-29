@@ -12,7 +12,9 @@ import { badRequest } from "./errors";
 import { getHoldings, getPortfolio, listTrades } from "./investments";
 import { COMPARE, getCounterfactual, getPerformance, getSecurity, listLots, listSecurities, PERIODS } from "./securities";
 import { getNetWorth } from "./networth";
+import { createOpportunity, listOpportunities, patchOpportunity } from "./opportunities";
 import { detectAndSave, listRecurrings, patchRecurring, upcomingFrom } from "./recurring";
+import { listReimbursements, matchReimbursements, patchReimbursement } from "./reimbursements";
 import { applyRules, createRule } from "./rules";
 import { ensureSeeded } from "./seed";
 import { getToday } from "./settings";
@@ -175,6 +177,51 @@ tool({ name: "detect_recurring", title: "Detect recurring", write: true,
   description: "Rerun deterministic recurring detection and save the series.",
   input: z.object({}),
   run: () => detectAndSave() });
+tool({ name: "list_reimbursements", title: "Reimbursements",
+  description: "Employer reimbursement items and outstanding totals.",
+  input: z.object({ status: z.enum(["due", "submitted", "reimbursed", "written_off"]).optional() }),
+  run: ({ status }) => listReimbursements(status) });
+tool({ name: "update_reimbursement", title: "Update reimbursement", write: true,
+  description: "Mark a reimbursement due, submitted, reimbursed, or written off.",
+  input: z.object({
+    reimbursement_id: z.string(),
+    status: z.enum(["due", "submitted", "reimbursed", "written_off"]).optional(),
+    note: z.string().max(2000).nullable().optional(),
+    report_id: z.string().max(100).nullable().optional(),
+    deposit_transaction_id: z.string().nullable().optional(),
+  }),
+  run: ({ reimbursement_id, ...body }) => patchReimbursement(reimbursement_id, body) });
+tool({ name: "match_reimbursements", title: "Match reimbursements", write: true,
+  description: "Match submitted reimbursements to an incoming deposit.",
+  input: z.object({ deposit_transaction_id: z.string().optional(), reimbursement_ids: z.array(z.string()).optional() }),
+  run: (body) => matchReimbursements(body) });
+tool({ name: "list_opportunities", title: "Savings opportunities",
+  description: "Detected savings flags and tips pushed by an assistant.",
+  input: z.object({ status: z.enum(["open", "done", "dismissed"]).optional() }),
+  run: ({ status }) => listOpportunities(status) });
+tool({ name: "create_opportunity", title: "Add savings opportunity", write: true,
+  description: "Store a researched savings tip for a recurring series.",
+  input: z.object({
+    series_id: z.string().nullable().optional(),
+    title: z.string().min(1).max(200),
+    detail: z.string().max(2000).nullable().optional(),
+    est_monthly_savings: z.number().min(0).optional(),
+    action_url: z.string().max(500).nullable().optional(),
+    status: z.enum(["open", "done", "dismissed"]).optional(),
+  }),
+  run: (body) => createOpportunity(body) });
+tool({ name: "update_opportunity", title: "Update savings opportunity", write: true,
+  description: "Mark a savings opportunity done or dismissed, or edit its details.",
+  input: z.object({
+    opportunity_id: z.string(),
+    title: z.string().min(1).max(200).optional(),
+    detail: z.string().max(2000).nullable().optional(),
+    est_monthly_savings: z.number().min(0).optional(),
+    action_url: z.string().max(500).nullable().optional(),
+    status: z.enum(["open", "done", "dismissed"]).optional(),
+    series_id: z.string().nullable().optional(),
+  }),
+  run: ({ opportunity_id, ...body }) => patchOpportunity(opportunity_id, body) });
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 

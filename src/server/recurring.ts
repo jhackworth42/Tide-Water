@@ -37,6 +37,9 @@ export type RecurringItem = {
   state: "active" | "stopped" | "ignored";
   price_changed: boolean;
   is_new: boolean;
+  reimbursable: boolean;
+  reimburser: string | null;
+  unused: boolean;
 };
 export type RecurringInput = Partial<
   Pick<RecurringItem, "name" | "item_type" | "merchant_match" | "category_id" | "account_id" | "amount" | "cadence"
@@ -75,6 +78,7 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
     `select r.recurring_id, r.name, r.item_type, r.merchant_match, r.category_id, c.name as category_name, c.icon,
        c.color, r.account_id, coalesce(p.nickname, a.account_name) as account_name, r.amount, r.cadence,
        r.next_due_date, r.status, r.notes, r.series_key, r.ignored, r.detected, r.times_seen, r.first_seen,
+       r.reimbursable, r.reimburser, r.unused,
        paid.txn_date as last_paid_date, abs(paid.amount) as last_paid_amount,
        (select abs(t.amount) from transactions t where t.recurring_id = r.recurring_id
           and abs(t.amount) <> abs(paid.amount) order by t.txn_date desc limit 1) as previous_amount
@@ -101,6 +105,8 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
         status: derivedStatus,
         ignored: Boolean(r.ignored),
         detected: Boolean(r.detected),
+        reimbursable: Boolean(r.reimbursable),
+        unused: Boolean(r.unused),
         next_due_date: next,
         days_until_due: next ? diffDays(today, next) : 0,
         monthly_amount: round2((r.amount * PER_YEAR[r.cadence]) / 12),
@@ -115,6 +121,8 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
 }
 
 export async function getRecurring() {
+  const { applyReimbursementDefaults } = await import("./reimbursements");
+  await applyReimbursementDefaults();
   const items = await listRecurring();
   const active = items.filter((i) => i.state === "active");
   const total = (types: RecurringItem["item_type"][], f: (i: RecurringItem) => number) =>
@@ -310,9 +318,13 @@ async function syncDetectedNow() {
     await sql("update transactions set recurring_id = null where recurring_id = $1", [row.recurring_id]);
     await sql("delete from recurring_items where recurring_id = $1 and detected and series_key = $2", [row.recurring_id, row.series_key]);
   }
+  const { syncReimbursements } = await import("./reimbursements");
+  await syncReimbursements();
 }
 
 export async function listRecurrings(status: "active" | "stopped" | "all" = "active") {
+  const { applyReimbursementDefaults } = await import("./reimbursements");
+  await applyReimbursementDefaults();
   const items = (await listRecurring()).filter((i) => i.state !== "ignored");
   const shown = status === "all" ? items : items.filter((i) => i.state === status);
   const active = items.filter((i) => i.state === "active");
@@ -333,7 +345,13 @@ export async function listRecurrings(status: "active" | "stopped" | "all" = "act
   };
 }
 
-export async function patchRecurring(id: string, input: { action?: "track" | "ignore"; name?: string }) {
+export async function patchRecurring(id: string, input: {
+  action?: "track" | "ignore";
+  name?: string;
+  reimbursable?: boolean;
+  reimburser?: string | null;
+  unused?: boolean;
+}) {
   const item = (await listRecurring()).find((r) => r.recurring_id === id);
   if (!item) throw notFound("Recurring item");
   if (input.action === "ignore") {
@@ -343,6 +361,14 @@ export async function patchRecurring(id: string, input: { action?: "track" | "ig
     await sql("update recurring_items set ignored = false, status = 'active' where recurring_id = $1", [id]);
   }
   if (input.name?.trim()) await sql("update recurring_items set name = $2 where recurring_id = $1", [id, input.name.trim()]);
+  if (input.reimbursable !== undefined || input.reimburser !== undefined) {
+    await sql(
+      `update recurring_items set reimbursable = coalesce($2, reimbursable), reimburser = coalesce($3, reimburser),
+         reimbursable_locked = true where recurring_id = $1`,
+      [id, input.reimbursable ?? null, input.reimburser ?? null],
+    );
+  }
+  if (input.unused !== undefined) await sql("update recurring_items set unused = $2 where recurring_id = $1", [id, input.unused]);
   return (await listRecurring()).find((r) => r.recurring_id === id);
 }
 

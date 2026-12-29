@@ -274,6 +274,7 @@ export const transactionQuery = z.object({
   max_amount: z.coerce.number().min(0).optional().describe("Largest amount, ignoring sign"),
   status: z.enum(["posted", "pending"]).optional(),
   recurring: flag.optional(),
+  reimbursable: flag.optional().describe("true returns charges on a reimbursable recurring series"),
   reviewed: flag.optional().describe("false returns the review queue"),
   excluded: flag.optional(),
   tag: text(60).optional(),

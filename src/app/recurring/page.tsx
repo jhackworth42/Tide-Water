@@ -10,7 +10,9 @@ import { diffDays, formatShort, formatWeekday } from "@/lib/dates";
 import { money, money0 } from "@/lib/format";
 import { groupBy } from "@/lib/group";
 import { useStored, useToday } from "@/lib/hooks";
+import type { Opportunity } from "@/server/opportunities";
 import type { getRecurring, RecurringItem, RecurringSuggestion, Upcoming } from "@/server/recurring";
+import type { Reimbursement } from "@/server/reimbursements";
 
 const CADENCE: Record<RecurringItem["cadence"], string> = {
   weekly: "Weekly", biweekly: "Every 2 weeks", monthly: "Monthly", quarterly: "Quarterly", semiannual: "Twice a year", annual: "Yearly",
@@ -27,6 +29,14 @@ export default function RecurringPage() {
     due: { recurring_id: string; name: string; amount: number; date: string }[];
     price_changes: { recurring_id: string; name: string; previous: number | null; current: number | null; change: number }[];
   }>("/recurring/month");
+  const { data: reimbursements, mutate: mutateReimbursements } = useApi<{
+    items: Reimbursement[];
+    totals: { due: number; submitted: number; reimbursed: number; written_off: number };
+  }>("/reimbursements");
+  const { data: opportunities, mutate: mutateOpportunities } = useApi<{
+    items: Opportunity[];
+    totals: { monthly: number; annual: number; open: number };
+  }>("/opportunities?status=open");
   const [show, setShow] = useStored<"active" | "stopped" | "all">("recurring-shown", "active");
   const [draft, setDraft] = useState<Draft | null>(null);
   if (!data) return <Loading error={error} retry={() => mutate()} />;
@@ -46,6 +56,8 @@ export default function RecurringPage() {
           <Stat label="Income a month" value={money0(t.income_monthly)} tone="good" />
         </dl>
       </Card>
+      {reimbursements && <ReimbursementsPanel data={reimbursements} onChange={() => { void mutateReimbursements(); void mutateOpportunities(); }} />}
+      {opportunities && <SaveMoneyPanel data={opportunities} onChange={() => void mutateOpportunities()} />}
       {month && (month.paid.length > 0 || month.due.length > 0 || month.price_changes.length > 0) && (
         <Card className="mt-4">
           <CardHead title="This month" sub={`${money0(month.paid.reduce((s, i) => s + (i.amount ?? 0), 0))} paid, ${money0(month.due.reduce((s, i) => s + i.amount, 0))} still due`} />
@@ -107,6 +119,73 @@ export default function RecurringPage() {
   );
 }
 
+function ReimbursementsPanel({ data, onChange }: {
+  data: { items: Reimbursement[]; totals: { due: number; submitted: number; reimbursed: number } };
+  onChange: () => void;
+}) {
+  const open = data.items.filter((i) => i.status === "due" || i.status === "submitted");
+  const history = data.items.filter((i) => i.status === "reimbursed").slice(0, 8);
+  return (
+    <Card className="mt-4">
+      <CardHead title="Reimbursements" sub={`${money(data.totals.due)} due, ${money(data.totals.submitted)} submitted and unpaid`} />
+      {open.length === 0 ? <p className="text-sm text-muted">Nothing waiting to be reimbursed.</p> : (
+        <ul className="-mb-2">
+          {open.map((i) => (
+            <li key={i.reimbursement_id} className="flex flex-wrap items-center gap-2 border-t py-2.5 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{i.series_name}</span>
+                <span className="text-[13px] text-muted">{formatShort(i.txn_date)} · {i.status === "due" ? "Due" : "Submitted"}{i.reimburser ? ` · ${i.reimburser}` : ""}</span>
+              </span>
+              <span className="font-medium">{money(i.amount)}</span>
+              {i.status === "due" && <Button size="sm" onClick={() => void send("PATCH", `/reimbursements/${i.reimbursement_id}`, { status: "submitted" }, "Marked submitted").then(onChange)}>Mark submitted</Button>}
+              <Button size="sm" onClick={() => void send("PATCH", `/reimbursements/${i.reimbursement_id}`, { status: "reimbursed" }, "Marked reimbursed").then(onChange)}>Mark reimbursed</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {history.length > 0 && (
+        <div className="mt-3 border-t pt-3">
+          <p className="mb-1 text-[13px] font-medium text-muted">Reimbursed</p>
+          <ul className="space-y-1 text-sm">
+            {history.map((i) => (
+              <li key={i.reimbursement_id} className="flex justify-between gap-3">
+                <span className="truncate">{i.series_name}{i.reimbursed_at ? <span className="text-muted"> · {formatShort(i.reimbursed_at)}</span> : null}</span>
+                <span className="font-medium">{money(i.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function SaveMoneyPanel({ data, onChange }: {
+  data: { items: Opportunity[]; totals: { monthly: number; annual: number } };
+  onChange: () => void;
+}) {
+  return (
+    <Card className="mt-4">
+      <CardHead title="Save money" sub={`${money0(data.totals.monthly)} a month, ${money0(data.totals.annual)} a year`} />
+      {data.items.length === 0 ? <p className="text-sm text-muted">No open savings opportunities.</p> : (
+        <ul className="-mb-2">
+          {data.items.map((i) => (
+            <li key={i.opportunity_id} className="flex flex-wrap items-center gap-2 border-t py-2.5 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{i.title}</span>
+                {i.detail && <span className="text-[13px] text-muted">{i.detail}</span>}
+              </span>
+              <span className="font-medium">{money(i.est_monthly_savings)}/mo</span>
+              <Button size="sm" onClick={() => void send("PATCH", `/opportunities/${i.opportunity_id}`, { status: "done" }, "Marked done").then(onChange)}>Done</Button>
+              <Button size="sm" onClick={() => void send("PATCH", `/opportunities/${i.opportunity_id}`, { status: "dismissed" }, "Dismissed").then(onChange)}>Dismiss</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 function MonthList({ title, items }: { title: string; items: { recurring_id: string; name: string; amount: number; date: string | null }[] }) {
   return (
     <div>
@@ -135,6 +214,8 @@ function Item({ item: i, onEdit, onChange }: { item: RecurringItem; onEdit: () =
           <span className="flex items-center gap-2 text-sm font-medium">
             <span className="truncate">{i.name}</span>
             {i.state === "stopped" && <Badge>Stopped</Badge>}
+            {i.reimbursable && <Badge tone="accent">Reimbursable</Badge>}
+            {i.unused && <Badge tone="warn">Unused</Badge>}
             {i.is_new && <Badge tone="accent">New</Badge>}
             {(changed || i.price_changed) && <Badge tone="warn">{money(i.previous_amount)} → {money(i.last_paid_amount)}</Badge>}
           </span>
@@ -155,6 +236,7 @@ function Item({ item: i, onEdit, onChange }: { item: RecurringItem; onEdit: () =
       <div className="flex justify-end gap-2 pb-2">
         <Button size="sm" onClick={() => void send("PATCH", `/recurrings/${i.recurring_id}`, { action: "track" }, "Tracking").then(onChange)}>Track</Button>
         <Button size="sm" onClick={() => void send("PATCH", `/recurrings/${i.recurring_id}`, { action: "ignore" }, "Ignored").then(onChange)}>Ignore</Button>
+        <Button size="sm" onClick={() => void send("PATCH", `/recurrings/${i.recurring_id}`, { unused: !i.unused }, i.unused ? "Marked used" : "Marked unused").then(onChange)}>{i.unused ? "Mark used" : "Mark unused"}</Button>
       </div>
     </li>
   );

@@ -41,6 +41,7 @@ export type TransactionFilter = {
   max_amount?: number;
   status?: "posted" | "pending";
   recurring?: boolean;
+  reimbursable?: boolean;
   reviewed?: boolean;
   excluded?: boolean;
   tag?: string;
@@ -110,6 +111,11 @@ function where(f: TransactionFilter) {
   if (f.max_amount !== undefined) add((p) => `abs(t.amount) <= ${p}::numeric`, f.max_amount);
   if (f.status) add((p) => `t.status = ${p}`, f.status);
   if (f.recurring !== undefined) parts.push(`t.recurring_id is ${f.recurring ? "not null" : "null"}`);
+  if (f.reimbursable !== undefined) {
+    parts.push(`${f.reimbursable ? "" : "not "}exists (
+      select 1 from recurring_items r where r.recurring_id = t.recurring_id and r.reimbursable
+    )`);
+  }
   if (f.reviewed !== undefined) add((p) => `t.reviewed = ${p}::boolean`, f.reviewed);
   if (f.excluded !== undefined) add((p) => `t.excluded = ${p}::boolean`, f.excluded);
   if (f.tag) add((p) => `${p}::text = any(t.tags)`, f.tag);

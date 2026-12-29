@@ -17,7 +17,7 @@ import { useAccounts, useCategories, useQuery, useStored, useTags, useToday } fr
 import type { Transaction } from "@/server/transactions";
 
 type Page = { items: Transaction[]; total: number; money_in: number; money_out: number; spending_out: number };
-const FILTERS = ["search", "account_id", "category_id", "from", "to", "min_amount", "max_amount", "status", "recurring", "reviewed", "excluded", "tag", "kind"];
+const FILTERS = ["search", "account_id", "category_id", "from", "to", "min_amount", "max_amount", "status", "recurring", "reimbursable", "reviewed", "excluded", "tag", "kind"];
 
 /** Loads several pages as one list under a single key, so edits refresh all of it together. */
 async function loadPages(key: string): Promise<Page> {
@@ -165,6 +165,14 @@ function Filters({ params, setQuery, filtered, reviewing }: {
         className={cn("h-8 rounded-lg border bg-surface px-2.5 text-[13px] font-medium text-muted hover:text-text", params.get("kind") === "expense" && "border-accent bg-accent/12 text-text")}
       >
         Spending
+      </button>
+      <button
+        type="button"
+        aria-pressed={params.get("reimbursable") === "true"}
+        onClick={() => setQuery({ reimbursable: params.get("reimbursable") === "true" ? null : "true" })}
+        className={cn("h-8 rounded-lg border bg-surface px-2.5 text-[13px] font-medium text-muted hover:text-text", params.get("reimbursable") === "true" && "border-accent bg-accent/12 text-text")}
+      >
+        Reimbursable
       </button>
       <button
         type="button"
