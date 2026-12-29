@@ -145,6 +145,35 @@ function descriptorHit(benefit: BenefitRow, txn: Txn) {
   return 0;
 }
 
+function walmartBenefit(benefit: BenefitRow) {
+  return /walmart/i.test(`${benefit.name} ${asList(benefit.merchant_patterns).join(" ")}`);
+}
+
+function membershipPrice(benefit: BenefitRow, amount: number) {
+  const catalog = benefit.period_amount || benefit.amount || 0;
+  return [12.95, 14.31, catalog].some((price) => price > 0 && Math.abs(price - amount) < 0.02)
+    || (catalog > 0 && amount >= catalog && amount <= Math.max(catalog * 1.25, catalog + 3));
+}
+
+function walmartPair(benefit: BenefitRow, charge: Txn, credit: Txn) {
+  return walmartBenefit(benefit) && /^walmart\b/i.test(charge.merchant) && /^walmart\b/i.test(credit.merchant) && membershipPrice(benefit, Math.abs(charge.amount));
+}
+
+function eligibleCharge(benefit: BenefitRow, charge: Txn, merchantPatterns: RegExp[]) {
+  if (matches(merchantPatterns, charge)) return true;
+  return walmartBenefit(benefit) && /^walmart\b/i.test(charge.merchant) && membershipPrice(benefit, Math.abs(charge.amount));
+}
+
+function attributionDate(benefit: BenefitRow, credit: Txn, charges: Txn[], merchantPatterns: RegExp[]) {
+  const candidates = charges.filter((charge) =>
+    eligibleCharge(benefit, charge, merchantPatterns)
+    && diffDays(charge.txn_date, credit.txn_date) >= 0
+    && diffDays(charge.txn_date, credit.txn_date) <= 14,
+  );
+  candidates.sort((a, b) => Math.abs(Math.abs(a.amount) - Math.abs(credit.amount)) - Math.abs(Math.abs(b.amount) - Math.abs(credit.amount)) || b.txn_date.localeCompare(a.txn_date));
+  return candidates[0]?.txn_date ?? credit.txn_date;
+}
+
 function assignCredits(cardBenefits: BenefitRow[], txns: Txn[], accountId: string) {
   const credits = txns.filter((txn) => txn.account_id === accountId && txn.amount > 0);
   const charges = txns.filter((txn) => txn.account_id === accountId && txn.amount < 0);
@@ -154,12 +183,12 @@ function assignCredits(cardBenefits: BenefitRow[], txns: Txn[], accountId: strin
     for (const credit of credits) {
       const score = descriptorHit(benefit, credit);
       if (score > 0) claims.set(credit.transaction_id, [...(claims.get(credit.transaction_id) ?? []), { benefit, score: score + 100 }]);
-      if (benefit.period !== "monthly" || !merchantPatterns.length) continue;
+      if (benefit.period !== "monthly") continue;
       const paired = charges.some((charge) =>
-        matches(merchantPatterns, charge)
+        eligibleCharge(benefit, charge, merchantPatterns)
         && Math.abs(Math.abs(charge.amount) - Math.abs(credit.amount)) < 0.01
         && Math.abs(diffDays(charge.txn_date, credit.txn_date)) <= 3
-        && (sameMerchant(charge, credit) || matches(merchantPatterns, credit)),
+        && (sameMerchant(charge, credit) || matches(merchantPatterns, credit) || walmartPair(benefit, charge, credit)),
       );
       if (paired) claims.set(credit.transaction_id, [...(claims.get(credit.transaction_id) ?? []), { benefit, score: 50 }]);
     }
@@ -357,24 +386,61 @@ export async function getCardBenefits(year?: number) {
     const assigned = assignCredits(cardRows, txns, card.account_id);
     const cardBenefits = cardRows.map((benefit) => {
       const merchantPatterns = compile(asList(benefit.merchant_patterns));
-      const periods = benefitPeriods(benefit.period, useYear, benefit.reset).map((window) => {
-        const credits = (assigned.get(benefit.benefit_id) ?? []).filter((t) => t.txn_date >= window.start && t.txn_date <= window.end);
-        const charges = txns.filter((t) =>
-          t.account_id === card.account_id
-          && t.amount < 0
-          && t.txn_date >= window.start && t.txn_date <= window.end
-          && matches(merchantPatterns, t),
-        );
-        const matched = round2(credits.reduce((s, t) => s + Math.abs(t.amount), 0));
+      const windows = benefitPeriods(benefit.period, useYear, benefit.reset);
+      const accountCharges = txns.filter((t) => t.account_id === card.account_id && t.amount < 0);
+      const attributed = (assigned.get(benefit.benefit_id) ?? []).map((credit) => ({
+        credit,
+        date: attributionDate(benefit, credit, accountCharges, merchantPatterns),
+      }));
+      const buckets = windows.map((window) => attributed.filter((row) => row.date >= window.start && row.date <= window.end));
+      for (let i = 0; i < windows.length; i++) {
+        const cap = benefit.period_amount || benefit.amount || 0;
+        if (cap <= 0) continue;
+        let total = round2(buckets[i].reduce((sum, row) => sum + Math.abs(row.credit.amount), 0));
+        if (i > 0) {
+          const priorCap = benefit.period_amount || benefit.amount || 0;
+          let priorTotal = round2(buckets[i - 1].reduce((sum, row) => sum + Math.abs(row.credit.amount), 0));
+          const late = buckets[i].filter((row) => row.credit.txn_date > windows[i - 1].end && diffDays(windows[i - 1].end, row.credit.txn_date) <= 7);
+          for (const row of late) {
+            if (priorTotal >= priorCap) break;
+            if (row.date >= windows[i].start && total <= cap) continue;
+            buckets[i] = buckets[i].filter((item) => item !== row);
+            buckets[i - 1].push(row);
+            priorTotal = round2(priorTotal + Math.abs(row.credit.amount));
+            total = round2(total - Math.abs(row.credit.amount));
+          }
+        }
+      }
+      let carry: { credit: Txn; date: string }[] = [];
+      const periods = windows.map((window, index) => {
+        const incoming = [...carry, ...buckets[index]];
+        carry = [];
+        const charges = accountCharges.filter((t) => t.txn_date >= window.start && t.txn_date <= window.end && eligibleCharge(benefit, t, merchantPatterns));
         const catalogAvailable = benefit.period_amount || benefit.amount || 0;
         const nearCatalog = (amount: number) => catalogAvailable <= 0 || (amount > catalogAvailable && amount <= Math.max(catalogAvailable * 1.25, catalogAvailable + 3));
         const chargeCap = benefit.period === "monthly" ? charges.reduce((max, t) => nearCatalog(Math.abs(t.amount)) ? Math.max(max, Math.abs(t.amount)) : max, 0) : 0;
-        const creditCap = benefit.period === "monthly" ? credits.reduce((max, t) => Math.max(max, Math.abs(t.amount)), 0) : 0;
+        const creditCap = benefit.period === "monthly" ? incoming.reduce((max, row) => Math.max(max, Math.abs(row.credit.amount)), 0) : 0;
         const available = round2(Math.max(catalogAvailable, chargeCap, creditCap > catalogAvailable && nearCatalog(creditCap) ? creditCap : 0));
+        const kept: typeof incoming = [];
+        let matched = 0;
+        for (const row of incoming) {
+          const amount = Math.abs(row.credit.amount);
+          if (available > 0 && matched + amount > available + 0.001 && index < windows.length - 1) carry.push(row);
+          else {
+            kept.push(row);
+            matched = round2(matched + amount);
+          }
+        }
+        if (carry.length && index === windows.length - 1) {
+          kept.push(...carry);
+          matched = round2(matched + carry.reduce((sum, row) => sum + Math.abs(row.credit.amount), 0));
+          carry = [];
+        }
+        const credits = kept.map((row) => row.credit);
         const current = today >= window.start && today <= window.end;
         const tick = ticks.find((row) => row.benefit_id === benefit.benefit_id && row.period_start === window.start);
         const manualUsed = tick?.manual_status === "used" || tick?.manual_status === "active";
-        const used = round2(Math.min(available, manualUsed ? available : current && benefit.manual_used != null ? Math.max(matched, benefit.manual_used) : matched));
+        const used = round2(manualUsed ? Math.max(available, matched) : current && benefit.manual_used != null ? Math.max(matched, benefit.manual_used) : matched);
         const last = credits[credits.length - 1] ?? null;
         const detected = statusOf(used, available, (benefit.in_app_only || benefit.detectable === "in_app" || benefit.detectable === "none" || benefit.kind !== "credit") && !manualUsed);
         const status = tick?.manual_status === "unused" ? "unused" : tick?.manual_status === "unknown" ? "unknown" : manualUsed ? "used" : detected;
@@ -498,38 +564,44 @@ export async function getCardBenefits(year?: number) {
   }
 
   const missingCredits = [];
+  const seenMissing = new Set<string>();
   for (const benefit of benefits) {
     const detectable = benefit.detectable ?? (benefit.in_app_only ? "in_app" : "statement");
+    const shapedBenefit = shaped.flatMap((card) => card.benefits).find((b) => b.benefit_id === benefit.benefit_id);
+    if (!shapedBenefit || shapedBenefit.other_perk || shapedBenefit.annual_value <= 0) continue;
     if (benefit.in_app_only || detectable === "in_app" || benefit.dont_care || benefit.kind !== "credit") continue;
     if (detectable !== "statement") continue;
     if (/apple\s*(tv|music)/i.test(benefit.name)) continue;
     const merchantPatterns = compile(asList(benefit.merchant_patterns));
-    if (!merchantPatterns.length) continue;
-    const shapedBenefit = shaped.flatMap((card) => card.benefits).find((b) => b.benefit_id === benefit.benefit_id);
-    const charges = txns.filter((t) => t.account_id === benefit.account_id && t.amount < 0 && t.txn_date.startsWith(String(useYear)) && matches(merchantPatterns, t));
+    if (!merchantPatterns.length && !walmartBenefit(benefit)) continue;
+    const charges = txns.filter((t) => t.account_id === benefit.account_id && t.amount < 0 && t.txn_date.startsWith(String(useYear)) && eligibleCharge(benefit, t, merchantPatterns));
     for (const charge of charges) {
-      const period = shapedBenefit?.periods.find((p) => charge.txn_date >= p.start && charge.txn_date <= p.end);
+      const period = shapedBenefit.periods.find((p) => charge.txn_date >= p.start && charge.txn_date <= p.end);
       if (!period || period.status !== "unused" || period.remaining <= 0) continue;
-      const credit = (period.matched_transaction_ids ?? []).length > 0 || txns.find((t) =>
+      const credit = txns.find((t) =>
         t.account_id === benefit.account_id
         && t.amount > 0
-        && Math.abs(Math.abs(t.amount) - Math.abs(charge.amount)) < 0.01
-        && Math.abs(diffDays(charge.txn_date, t.txn_date)) <= 3
-        && sameMerchant(charge, t),
+        && period.matched_transaction_ids.includes(t.transaction_id)
+        && Math.abs(diffDays(charge.txn_date, t.txn_date)) <= 10,
       );
-      if (!credit) {
-        missingCredits.push({
-          benefit_id: benefit.benefit_id,
-          benefit_name: benefit.name,
-          account_id: benefit.account_id,
-          transaction_id: charge.transaction_id,
-          date: charge.txn_date,
-          merchant: charge.merchant,
-          amount: Math.abs(charge.amount),
-          enrollment_required: benefit.enrollment_required,
-          reason: benefit.enrollment_required ? "possibly_not_enrolled" : "no_matching_credit",
-        });
-      }
+      if (credit) continue;
+      const key = `${benefit.benefit_id}|${period.start}`;
+      if (seenMissing.has(key)) continue;
+      seenMissing.add(key);
+      missingCredits.push({
+        benefit_id: benefit.benefit_id,
+        benefit_name: benefit.name,
+        account_id: benefit.account_id,
+        transaction_id: charge.transaction_id,
+        date: charge.txn_date,
+        merchant: charge.merchant,
+        amount: Math.abs(charge.amount),
+        period_start: period.start,
+        period_end: period.end,
+        charge: { transaction_id: charge.transaction_id, date: charge.txn_date, merchant: charge.merchant, amount: Math.abs(charge.amount) },
+        enrollment_required: benefit.enrollment_required,
+        reason: benefit.enrollment_required ? "possibly_not_enrolled" : "no_matching_credit",
+      });
     }
   }
 

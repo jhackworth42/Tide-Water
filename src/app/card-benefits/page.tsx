@@ -177,7 +177,7 @@ export default function CardBenefitsPage() {
             {data.missing_credits.map((row) => (
               <li key={row.transaction_id} className="border-t py-2.5 text-sm">
                 <p className="font-medium">{row.merchant} on {formatShort(row.date)} · {money(row.amount)}</p>
-                <p className="text-[13px] text-muted">{row.benefit_name}: no matching credit within 7 days{row.enrollment_required ? ". Possibly not enrolled." : "."}</p>
+                <p className="text-[13px] text-muted">{row.benefit_name}: no matching credit within 10 days{row.period_start ? ` · ${formatShort(row.period_start)} to ${formatShort(row.period_end)}` : ""}{row.enrollment_required ? ". Possibly not enrolled." : "."}</p>
               </li>
             ))}
           </ul>

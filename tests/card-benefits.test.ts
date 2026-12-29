@@ -288,3 +288,58 @@ test("always-on fields persist, and monthly credits match same-amount merchant c
   expect(edit.periods[0].matched_transaction_ids).not.toContain(travelCredit.transaction_id);
   expect(walmartCharge.transaction_id).toBeTruthy();
 });
+
+test("period lag, Walmart charges, dining overflow, and missing-credit dedupe", async () => {
+  await call("PUT", "/card-benefits/catalog", {
+    cards: [{
+      account_id: "plat",
+      name: "Platinum",
+      annual_fee: 895,
+      benefits: [
+        { id: "resy", name: "Resy", amount: 400, period: "quarterly", period_amount: 100, kind: "credit", detectable: "statement", merchant_patterns: ["resy"], credit_descriptor_patterns: ["resy"] },
+        { id: "walmart", name: "Walmart+", amount: 155.4, period: "monthly", period_amount: 12.95, kind: "credit", detectable: "statement", merchant_patterns: ["walmart\\+"], credit_descriptor_patterns: ["walmart plus"] },
+        { id: "airbnb", name: "Airbnb Experiences", amount: 0, period: "annual", period_amount: 0, kind: "credit", detectable: "statement", notes: "conditional", merchant_patterns: ["airbnb"], credit_descriptor_patterns: ["airbnb"] },
+      ],
+    }, {
+      account_id: "csr",
+      name: "Sapphire Reserve",
+      annual_fee: 795,
+      benefits: [
+        { id: "dining", name: "Dining credit", amount: 300, period: "semiannual", period_amount: 150, kind: "credit", detectable: "statement", merchant_patterns: ["dining"], credit_descriptor_patterns: ["dining credit"] },
+      ],
+    }],
+  });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-02-10", merchant: "Resy", amount: -100 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-02-12", merchant: "Resy Credit", amount: 100 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-05-12", merchant: "Resy", amount: -100 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-05-14", merchant: "Resy Credit", amount: 93.38 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-06-06", merchant: "Resy Credit", amount: 4.4 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-06-07", merchant: "Resy Credit", amount: 2.22 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-09-28", merchant: "Resy", amount: -100 });
+  const q3Credit = (await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-10-02", merchant: "Resy Credit", amount: 100 })).body;
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-10-03", merchant: "Resy", amount: -100 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-10-04", merchant: "Resy Credit", amount: 79.29 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-10-31", merchant: "Resy Credit", amount: 20.71 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-02-08", merchant: "Walmart", amount: -12.95 });
+  const febCredit = (await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-02-09", merchant: "Walmart", amount: 12.95 })).body;
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-01-12", merchant: "Airbnb", amount: -40 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-03-12", merchant: "Airbnb", amount: -55 });
+  await call("POST", "/transactions", { account_id: "csr", txn_date: "2026-04-10", merchant: "DINING CREDIT $300/YEAR", amount: 150 });
+  await call("POST", "/transactions", { account_id: "csr", txn_date: "2026-06-30", merchant: "DINING CREDIT $300/YEAR", amount: 150 });
+
+  const data = (await call("GET", "/card-benefits?year=2026")).body;
+  const plat = data.cards.find((c: { account_id: string }) => c.account_id === "plat");
+  const resy = plat.benefits.find((b: { benefit_id: string }) => b.benefit_id === "resy");
+  expect(resy.periods.map((p: { used: number }) => p.used)).toEqual([100, 100, 100, 100]);
+  expect(resy.used_ytd).toBe(400);
+  expect(resy.periods[2].matched_transaction_ids).toContain(q3Credit.transaction_id);
+  const walmart = plat.benefits.find((b: { benefit_id: string }) => b.benefit_id === "walmart");
+  expect(walmart.periods.find((p: { start: string }) => p.start === "2026-02-01").matched_transaction_ids).toContain(febCredit.transaction_id);
+  const dining = data.cards.find((c: { account_id: string }) => c.account_id === "csr").benefits.find((b: { benefit_id: string }) => b.benefit_id === "dining");
+  expect(dining.periods.map((p: { used: number }) => p.used)).toEqual([150, 150]);
+  expect(dining.used_ytd).toBe(300);
+  expect(data.missing_credits.filter((m: { benefit_id: string }) => m.benefit_id === "airbnb")).toEqual([]);
+  const keys = data.missing_credits.map((m: { benefit_id: string; period_start: string }) => `${m.benefit_id}|${m.period_start}`);
+  expect(new Set(keys).size).toBe(keys.length);
+  expect(data.missing_credits.every((m: { period_start: string; period_end: string; charge: unknown }) => m.period_start && m.period_end && m.charge)).toBe(true);
+});
