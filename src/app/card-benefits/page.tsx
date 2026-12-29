@@ -35,6 +35,7 @@ function BenefitRows({ benefits, today, onChange }: { benefits: Benefit[]; today
                   ? `${money(benefit.used)} of ${money(benefit.available)} · ${benefit.current.days_left} days left`
                   : benefit.kind.replace("_", " ")}
                 {benefit.current.last_credit ? ` · Last credit ${formatShort(benefit.current.last_credit.date)} ${money(benefit.current.last_credit.amount)}` : ""}
+                {benefit.current.matched_transaction_ids?.length ? ` · Matched ${benefit.current.matched_transaction_ids.join(", ")}` : ""}
               </p>
               {benefit.how_to_use && <p className="text-[13px] text-muted">{benefit.how_to_use}</p>}
               {benefit.source_url && <a className="text-[13px] text-accent hover:underline" href={benefit.source_url}>Source</a>}

@@ -225,3 +225,66 @@ test("checklist ticks a period and offers redeem from a matching credit", async 
   expect(offers.items.find((o: { id: string }) => o.id === "old").status).toBe("expired");
   expect((await call("GET", "/openapi.json")).body.paths["/card-offers"]).toBeTruthy();
 });
+
+test("always-on fields persist, and monthly credits match same-amount merchant credits", async () => {
+  const put = await call("PUT", "/card-benefits/catalog", {
+    cards: [{
+      account_id: "plat",
+      name: "Platinum",
+      annual_fee: 895,
+      benefits: [
+        { id: "walmart", name: "Walmart+", amount: 155.4, period: "monthly", period_amount: 12.95, kind: "credit", detectable: "statement", how_to_use: "Pay with the card.", uncertain: false, merchant_patterns: ["walmart"], credit_descriptor_patterns: ["walmart plus credit"] },
+        { id: "lulu", name: "lululemon", amount: 300, period: "quarterly", period_amount: 75, kind: "credit", detectable: "statement", enrollment_required: true, merchant_patterns: ["lululemon"], credit_descriptor_patterns: ["lululemon credit"] },
+        { id: "lounge", name: "Centurion Lounge", period: "always", kind: "lounge", detectable: "none", how_to_use: "Show the card." },
+        { id: "uber", name: "Uber Cash", amount: 200, period: "monthly", period_amount: 15, kind: "credit", detectable: "in_app", in_app_only: true, merchant_patterns: ["uber"], credit_descriptor_patterns: ["uber cash"] },
+        { id: "apple", name: "Apple TV/Music", amount: 0, period: "always", kind: "perk", detectable: "none", merchant_patterns: ["apple"] },
+      ],
+    }, {
+      account_id: "csr",
+      name: "Sapphire Reserve",
+      annual_fee: 795,
+      benefits: [
+        { id: "edit", name: "The Edit", amount: 500, period: "annual", period_amount: 500, kind: "credit", detectable: "statement", credit_descriptor_patterns: ["the edit|edit credit"], merchant_patterns: ["edit"] },
+        { id: "travel", name: "Travel credit", amount: 300, period: "annual", period_amount: 300, kind: "credit", detectable: "statement", credit_descriptor_patterns: ["travel credit"], merchant_patterns: ["united|lyft"] },
+      ],
+    }],
+  });
+  expect(put.status).toBe(200);
+  const walmartCharge = (await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-12-08", merchant: "Walmart+", amount: -14.31 })).body;
+  const walmartCredit = (await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-12-10", merchant: "Walmart", amount: 14.31 })).body;
+  const luluCredit = (await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-09-27", merchant: "Platinum Lululemon Credit", amount: 75 })).body;
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-12-02", merchant: "Uber Eats", amount: -22 });
+  await call("POST", "/transactions", { account_id: "plat", txn_date: "2026-12-03", merchant: "Apple App Store", amount: -9.99 });
+  const travelCredit = (await call("POST", "/transactions", { account_id: "csr", txn_date: "2026-03-04", merchant: "Travel credit", amount: 300 })).body;
+  await call("POST", "/transactions", { account_id: "csr", txn_date: "2026-03-02", merchant: "United Airlines", amount: -40 });
+
+  const data = (await call("GET", "/card-benefits?year=2026")).body;
+  const plat = data.cards.find((c: { account_id: string }) => c.account_id === "plat");
+  const walmart = plat.benefits.find((b: { benefit_id: string }) => b.benefit_id === "walmart");
+  const december = walmart.periods.find((p: { start: string }) => p.start === "2026-12-01");
+  expect(walmart.kind).toBe("credit");
+  expect(walmart.how_to_use).toBe("Pay with the card.");
+  expect(walmart.detectable).toBe("statement");
+  expect(december.used).toBe(14.31);
+  expect(december.available).toBe(14.31);
+  expect(december.matched_transaction_ids).toEqual([walmartCredit.transaction_id]);
+  const lulu = plat.benefits.find((b: { benefit_id: string }) => b.benefit_id === "lulu");
+  const q3 = lulu.periods.find((p: { start: string }) => p.start === "2026-07-01");
+  expect(q3.used).toBe(75);
+  expect(q3.matched_transaction_ids).toEqual([luluCredit.transaction_id]);
+  const lounge = plat.benefits.find((b: { benefit_id: string }) => b.benefit_id === "lounge");
+  expect(lounge.kind).toBe("lounge");
+  expect(lounge.period).toBe("always");
+  expect(lounge.annual_value).toBe(0);
+  expect(plat.benefits.find((b: { benefit_id: string }) => b.benefit_id === "uber").status).toBe("unknown");
+  expect(data.missing_credits.some((m: { merchant: string }) => /uber|apple|united/i.test(m.merchant))).toBe(false);
+
+  const csr = data.cards.find((c: { account_id: string }) => c.account_id === "csr");
+  const edit = csr.benefits.find((b: { benefit_id: string }) => b.benefit_id === "edit");
+  expect(edit.used).toBe(0);
+  expect(edit.periods[0].matched_transaction_ids).toEqual([]);
+  const travel = csr.benefits.find((b: { benefit_id: string }) => b.benefit_id === "travel");
+  expect(travel.periods[0].matched_transaction_ids).toContain(travelCredit.transaction_id);
+  expect(edit.periods[0].matched_transaction_ids).not.toContain(travelCredit.transaction_id);
+  expect(walmartCharge.transaction_id).toBeTruthy();
+});
