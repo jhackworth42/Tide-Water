@@ -123,16 +123,16 @@ export async function getHoldings(filter: { account_id?: string; asset_class?: s
      where coalesce(a.active, true)
      order by p.value_usd desc nulls last`,
   );
-  const shaped = visibleHoldings(rows
-    .map(({ prev_value, ledger_name, ...r }) => ({
-      ...r,
-      ledger_name,
-      asset_class: classLabel(r.asset_class, r.asset) === "Other" && CRYPTO_VENUE.test(`${r.institution ?? ""} ${r.account_name ?? ""}`)
-        ? "Crypto" : classLabel(r.asset_class, r.asset),
-      gain: r.cost_basis == null ? null : round2(r.value - r.cost_basis),
-      gain_pct: r.cost_basis ? (r.value - r.cost_basis) / r.cost_basis : null,
-      change: prev_value == null ? null : round2(r.value - prev_value),
-    })))
+  const mapped = rows.map(({ prev_value, ledger_name, ...r }) => ({
+    ...r,
+    ledger_name,
+    asset_class: classLabel(r.asset_class, r.asset) === "Other" && CRYPTO_VENUE.test(`${r.institution ?? ""} ${r.account_name ?? ""}`)
+      ? "Crypto" : classLabel(r.asset_class, r.asset),
+    gain: r.cost_basis == null ? null : round2(r.value - r.cost_basis),
+    gain_pct: r.cost_basis ? (r.value - r.cost_basis) / r.cost_basis : null,
+    change: prev_value == null ? null : round2(r.value - prev_value),
+  }));
+  const shaped = visibleHoldings(mapped)
     .filter((h) => (!filter.account_id || h.account_id === filter.account_id) && (!filter.asset_class || h.asset_class.toLowerCase() === filter.asset_class.toLowerCase()));
   await priceMissing(shaped);
   for (const row of shaped) {
@@ -142,7 +142,7 @@ export async function getHoldings(filter: { account_id?: string; asset_class?: s
   const total = shaped.reduce((s, h) => s + h.value, 0);
   const accounts = await listAccounts();
   const portfolio = accounts
-    .filter((a) => (a.kind === "investment" || a.kind === "crypto") && !hiddenHyperliquidAccountIds(accounts).has(a.account_id) && (!filter.account_id || a.account_id === filter.account_id))
+    .filter((a) => (a.kind === "investment" || a.kind === "crypto") && !hiddenHyperliquidAccountIds(accounts, mapped).has(a.account_id) && (!filter.account_id || a.account_id === filter.account_id))
     .reduce((s, a) => s + a.balance, 0);
   const base = portfolio > 0 ? portfolio : total;
   return shaped.map(({ ledger_name: _ledger, source: _source, ...h }) => ({

@@ -57,9 +57,16 @@ function hyperliquidText(row: { account_id?: string | null; account_name?: strin
   return `${row.account_id ?? ""} ${row.account_name ?? ""} ${row.ledger_name ?? ""} ${row.nickname ?? ""} ${row.institution ?? ""}`;
 }
 
-export function isHyperliquid(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null; source?: string | null }) {
+/** An EVM wallet can share the address and still hold separate on-chain balances. */
+export function isEvmWallet(row: { account_name?: string | null; institution?: string | null; ledger_name?: string | null; nickname?: string | null }) {
+  const text = `${row.account_name ?? ""} ${row.ledger_name ?? ""} ${row.nickname ?? ""} ${row.institution ?? ""}`;
+  return /evm wallet/i.test(text) || /^wallet\s+[—-]/i.test((row.account_name ?? row.ledger_name ?? "").trim());
+}
+
+export function isHyperliquid(row: { account_id?: string | null; account_name?: string | null; institution?: string | null; ledger_name?: string | null; nickname?: string | null; source?: string | null }) {
+  if (isEvmWallet(row)) return false;
   const text = hyperliquidText(row);
-  return /hyperliquid/i.test(text) || row.source === "hyperliquid" || Boolean(hyperliquidAddress(text) && /0x6f65/i.test(text));
+  return /hyperliquid/i.test(text) || row.source === "hyperliquid" || (row.account_id ?? "").startsWith("hyperliquid:");
 }
 
 export function isSpamHolding(row: HoldingLike) {
@@ -96,18 +103,23 @@ function groupsOf(rows: { account_id: string | null; text: string }[]) {
   return groups;
 }
 
+function spotOrPerp(asset: string) {
+  const upper = asset.toUpperCase();
+  return upper !== "HL-VAULTS" && !upper.endsWith("-STAKED");
+}
+
 /**
- * Account ids to hide. The canonical hyperliquid-source account stays.
- * A wallet copy of the same address is dropped even when its address is written in full.
+ * Wallet rows to drop. A Hyperliquid wallet copy loses a spot or perp row when the
+ * canonical account for that address already holds the same asset. EVM wallet rows stay.
  */
-export function duplicateHyperliquidAccounts(holdings: HoldingLike[]) {
+export function duplicateHyperliquidRows(holdings: HoldingLike[]) {
   const byId = new Map<string, HoldingLike[]>();
   const rows = holdings.flatMap((row) => {
     if (!isHyperliquid(row) || !row.account_id) return [];
     byId.set(row.account_id, [...(byId.get(row.account_id) ?? []), row]);
     return [{ account_id: row.account_id, text: hyperliquidText(row) }];
   });
-  const hidden = new Set<string>();
+  const dropped = new Set<HoldingLike>();
   for (const group of groupsOf(rows)) {
     if (group.ids.size < 2) continue;
     const ranked = [...group.ids].sort((a, b) => {
@@ -115,13 +127,34 @@ export function duplicateHyperliquidAccounts(holdings: HoldingLike[]) {
       const right = byId.get(b) ?? [];
       return Number(canonical(right)) - Number(canonical(left)) || pricedValue(right) - pricedValue(left) || a.localeCompare(b);
     });
-    for (const id of ranked.slice(1)) hidden.add(id);
+    const kept = byId.get(ranked[0]) ?? [];
+    if (!canonical(kept)) continue;
+    const assets = new Set(kept.filter((row) => spotOrPerp(row.asset)).map((row) => normalizeHyperliquidAsset(row.asset).toUpperCase()));
+    for (const id of ranked.slice(1)) {
+      for (const row of byId.get(id) ?? []) {
+        if (spotOrPerp(row.asset) && assets.has(normalizeHyperliquidAsset(row.asset).toUpperCase())) dropped.add(row);
+      }
+    }
   }
-  return hidden;
+  return dropped;
 }
 
-export function hiddenHyperliquidAccountIds(accounts: AccountLike[]) {
-  const rows = accounts.map((account) => ({
+/** Account ids whose Hyperliquid wallet copy has no holding left after the duplicate rows are dropped. */
+export function duplicateHyperliquidAccounts(holdings: HoldingLike[]) {
+  const dropped = duplicateHyperliquidRows(holdings);
+  const kept = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const row of holdings) {
+    if (!isHyperliquid(row) || !row.account_id || canonical([row])) continue;
+    seen.add(row.account_id);
+    if (!dropped.has(row) && !isSpamHolding(row)) kept.set(row.account_id, (kept.get(row.account_id) ?? 0) + 1);
+  }
+  return new Set([...seen].filter((id) => !kept.get(id) && holdings.some((row) => row.account_id === id && dropped.has(row))));
+}
+
+export function hiddenHyperliquidAccountIds(accounts: AccountLike[], holdings: HoldingLike[] = []) {
+  if (holdings.length) return duplicateHyperliquidAccounts(holdings);
+  const rows = accounts.filter(isHyperliquid).map((account) => ({
     account_id: account.account_id,
     text: hyperliquidText(account),
     source: account.source,
@@ -134,14 +167,15 @@ export function hiddenHyperliquidAccountIds(accounts: AccountLike[]) {
       const right = rows.filter((row) => row.account_id === b);
       return Number(canonical(right)) - Number(canonical(left)) || a.localeCompare(b);
     });
+    if (!canonical(rows.filter((row) => row.account_id === ranked[0]))) continue;
     for (const id of ranked.slice(1)) hidden.add(id);
   }
   return hidden;
 }
 
 export function visibleHoldings<T extends HoldingLike>(holdings: T[]) {
-  const hidden = duplicateHyperliquidAccounts(holdings);
+  const dropped = duplicateHyperliquidRows(holdings);
   return holdings
-    .filter((row) => !isSpamHolding(row) && !(row.account_id && hidden.has(row.account_id)))
+    .filter((row) => !isSpamHolding(row) && !dropped.has(row))
     .map((row) => (isHyperliquid(row) ? { ...row, asset: normalizeHyperliquidAsset(row.asset) } : row));
 }

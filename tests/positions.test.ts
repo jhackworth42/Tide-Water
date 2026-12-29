@@ -109,6 +109,32 @@ test("one Hyperliquid address keeps the canonical source, with UBTC named BTC an
   expect(portfolio.accounts.some((a: { account_id: string }) => a.account_id === "wallet_hl")).toBe(false);
 });
 
+test("an EVM wallet on the Hyperliquid address keeps its on-chain holdings", async () => {
+  await call("POST", "/sync/batch", {
+    source: "hyperliquid",
+    accounts: [{ account_id: "hyperliquid:0x6f65abcd099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", account_type: "crypto", balance: 11000 }],
+    positions: [
+      { snapshot_date: "2026-12-29", account_id: "hyperliquid:0x6f65abcd099d", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "HYPE", quantity: 144.962, price: 64.53, value_usd: 9353.97 },
+    ],
+  });
+  await call("POST", "/sync/batch", {
+    source: "wallet",
+    accounts: [{ account_id: "evm_6f65", institution: "EVM wallet", account_name: "Wallet — EVM 0x6f65…099d", account_type: "crypto", balance: 13595.64 }],
+    positions: [
+      { snapshot_date: "2026-12-29", account_id: "evm_6f65", institution: "EVM wallet", account_name: "Wallet — EVM 0x6f65…099d", asset: "ETH", quantity: 2, price: 3000, value_usd: 6000 },
+      { snapshot_date: "2026-12-29", account_id: "evm_6f65", institution: "EVM wallet", account_name: "Wallet — EVM 0x6f65…099d", asset: "USDC", quantity: 4000, price: 1, value_usd: 4000 },
+      { snapshot_date: "2026-12-29", account_id: "evm_6f65", institution: "EVM wallet", account_name: "Wallet — EVM 0x6f65…099d", asset: "HYPE", quantity: 50, price: 71.9128, value_usd: 3595.64 },
+    ],
+  });
+  const portfolio = (await call("GET", "/investments")).body;
+  const evm = portfolio.holdings.filter((h: { account_id: string }) => h.account_id === "evm_6f65");
+  expect(evm.map((h: { asset: string }) => h.asset).sort()).toEqual(["ETH", "HYPE", "USDC"]);
+  expect(evm.reduce((sum: number, h: { value: number }) => sum + h.value, 0)).toBeCloseTo(13595.64, 2);
+  expect(portfolio.accounts.some((a: { account_id: string; name?: string }) => a.account_id === "evm_6f65")).toBe(true);
+  expect(portfolio.holdings.filter((h: { asset: string; account_id: string }) => h.asset === "HYPE" && h.account_id === "hyperliquid:0x6f65abcd099d")).toHaveLength(1);
+  expect(portfolio.accounts.some((a: { account_id: string }) => a.account_id === "wallet_hl")).toBe(false);
+});
+
 test("an unpriced Hyperliquid set is valued at the spot price and stablecoins at $1", async () => {
   await call("POST", "/sync/batch", {
     source: "hyperliquid",
