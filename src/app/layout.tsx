@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import "@fontsource-variable/figtree";
 import "./globals.css";
+import { FreshDeploy } from "@/components/fresh-deploy";
 import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
 
@@ -32,6 +33,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <Providers>
+          <FreshDeploy />
           <Shell>
             <Suspense>{children}</Suspense>
           </Shell>

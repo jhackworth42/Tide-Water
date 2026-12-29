@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { AreaChart, PALETTE, StackBar } from "@/components/charts";
-import { FlightDeck, LAYOUT_KEY, type OverviewLayout } from "@/components/flight-deck";
+import { FlightDeck, LAYOUT_KEY, readOverviewLayout, type OverviewLayout } from "@/components/flight-deck";
 import { CategoryIcon } from "@/components/icons";
 import { PaceSummary } from "@/components/pace";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
@@ -26,7 +26,7 @@ const More = ({ href, children }: { href: string; children: ReactNode }) => (
 
 export default function OverviewPage() {
   const [range, setRange] = useStored<Range>("range", "6M");
-  const [layout, setLayout] = useStored<OverviewLayout>(LAYOUT_KEY, "classic");
+  const [layout, setLayout] = useStored<OverviewLayout>(LAYOUT_KEY, "flight", readOverviewLayout);
   const { data, error, mutate } = useApi<Overview>(`/overview?range=${range}`);
   const [open, setOpen] = useState<string | null>(null);
   if (!data) return <Loading error={error} retry={() => mutate()} />;

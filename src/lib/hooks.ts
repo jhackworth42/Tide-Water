@@ -43,13 +43,13 @@ export function useQuery() {
 }
 
 /** A preference kept in this browser. */
-export function useStored<T extends string>(key: string, initial: T): [T, (v: T) => void] {
+export function useStored<T extends string>(key: string, initial: T, read?: (storage: Storage) => T): [T, (v: T) => void] {
   const value = useSyncExternalStore(
     (notify) => {
       window.addEventListener("stored", notify);
       return () => window.removeEventListener("stored", notify);
     },
-    () => (localStorage.getItem(key) as T | null) ?? initial,
+    () => read ? read(localStorage) : (localStorage.getItem(key) as T | null) ?? initial,
     () => initial,
   );
   return [

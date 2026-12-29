@@ -9,6 +9,21 @@ const holding = (asset: string, fields: Partial<Holding> = {}): Holding => ({
 });
 
 describe("Flight Deck", () => {
+  it("opens on Flight Deck once, even when Classic was already saved", async () => {
+    const { LAYOUT_DEFAULT_KEY, LAYOUT_KEY, readOverviewLayout } = await import("@/components/flight-deck");
+    const data = new Map<string, string>([[LAYOUT_KEY, "classic"]]);
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value); },
+      removeItem: (key: string) => { data.delete(key); },
+    };
+    expect(readOverviewLayout(storage)).toBe("flight");
+    expect(data.get(LAYOUT_KEY)).toBeUndefined();
+    expect(data.get(LAYOUT_DEFAULT_KEY)).toBe("1");
+    storage.setItem(LAYOUT_KEY, "classic");
+    expect(readOverviewLayout(storage)).toBe("classic");
+  });
+
   it("classifies bank accounts without assuming unclassified cash is checking", () => {
     expect(bankKind({ account_type: "checking", name: "Bank" })).toBe("Checking");
     expect(bankKind({ account_type: "savings", name: "Bank" })).toBe("Savings");

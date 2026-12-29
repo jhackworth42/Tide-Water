@@ -20,6 +20,18 @@ type Overview = Awaited<ReturnType<typeof getOverview>>;
 
 export type OverviewLayout = "classic" | "flight";
 export const LAYOUT_KEY = "tidewater-overview-layout";
+/** Set once after the saved layout is moved to Flight Deck. Later Classic choices stay. */
+export const LAYOUT_DEFAULT_KEY = "tidewater-overview-layout-flight-default";
+
+/** Flight Deck is the default. A browser that already saved Classic is moved over once. */
+export function readOverviewLayout(storage: Pick<Storage, "getItem" | "setItem" | "removeItem">): OverviewLayout {
+  if (storage.getItem(LAYOUT_DEFAULT_KEY) !== "1") {
+    storage.removeItem(LAYOUT_KEY);
+    storage.setItem(LAYOUT_DEFAULT_KEY, "1");
+    return "flight";
+  }
+  return storage.getItem(LAYOUT_KEY) === "classic" ? "classic" : "flight";
+}
 
 const tone = (v: number) => v < 0 ? "fd-negative" : v > 0 ? "fd-positive" : "";
 const accountHref = (id: string) => `/accounts/${encodeURIComponent(id)}`;
