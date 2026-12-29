@@ -1,4 +1,4 @@
-import { monthEnd, monthStart, type Range } from "@/lib/dates";
+import { monthStart, type Range } from "@/lib/dates";
 import { getBudgetStatus } from "./budgets";
 import { flowBetween } from "./cashflow";
 import { listCardCredits } from "./credits";
@@ -12,7 +12,7 @@ export async function getOverview(range: Range) {
   const today = await getToday();
   const [net_worth, cash_flow, budget, recurring, review, portfolio, credits] = await Promise.all([
     getNetWorth(range),
-    flowBetween(monthStart(today), monthEnd(today)),
+    flowBetween(monthStart(today), today),
     getBudgetStatus(),
     listRecurring("active"),
     listTransactions({ reviewed: false, limit: 6 }),
