@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { AreaChart, PALETTE, StackBar } from "@/components/charts";
+import { FlightDeck, LAYOUT_KEY, type OverviewLayout } from "@/components/flight-deck";
 import { CategoryIcon } from "@/components/icons";
 import { PaceSummary } from "@/components/pace";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
@@ -25,13 +26,17 @@ const More = ({ href, children }: { href: string; children: ReactNode }) => (
 
 export default function OverviewPage() {
   const [range, setRange] = useStored<Range>("range", "6M");
+  const [layout, setLayout] = useStored<OverviewLayout>(LAYOUT_KEY, "classic");
   const { data, error, mutate } = useApi<Overview>(`/overview?range=${range}`);
   const [open, setOpen] = useState<string | null>(null);
   if (!data) return <Loading error={error} retry={() => mutate()} />;
   const { budget, cash_flow, upcoming, review, investments, credits } = data;
   return (
     <>
-      <PageHead title="Overview" sub={formatWeekday(data.as_of)} />
+      <PageHead title="Overview" sub={formatWeekday(data.as_of)}>
+        <Segmented<OverviewLayout> label="Overview layout" value={layout} onChange={setLayout} options={[{ value: "classic", label: "Classic" }, { value: "flight", label: "Flight Deck" }]} />
+      </PageHead>
+      {layout === "flight" ? <FlightDeck data={data} range={range} onRange={setRange} /> : <>
       <div className="grid gap-4 lg:grid-cols-6">
         <SpendingCard data={data} />
         {data.net_worth.groups.length === 0 ? <StartCard /> : <NetWorthCard data={data.net_worth} range={range} onRange={setRange} />}
@@ -124,6 +129,7 @@ export default function OverviewPage() {
         </Card>
       </div>
       <TransactionModal id={open} onClose={() => setOpen(null)} />
+      </>}
     </>
   );
 }

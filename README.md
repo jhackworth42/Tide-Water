@@ -83,6 +83,12 @@ Only the contracts listed in `src/server/chain/` count, because anyone can send 
 - An open perp shows its size as the quantity and its open profit or loss as the value. The collateral is part of the USDC row.
 - Optional environment variables are used when set: `ALCHEMY_API_KEY` and `ETHERSCAN_API_KEY` for EVM chains, `HELIUS_API_KEY` for Solana.
 
+## Payment Watch
+
+Flight Deck is an optional overview. The Classic / Flight Deck choice is stored in this browser. Payment Watch uses recorded cash balances, posted recurring bills, and card statement or minimum amounts. Card due dates are estimated from each card's stored due day. Link each card to the bank account that pays it in Flight Deck alert settings. The default checking buffer is $500 and the default transfer lead is 7 business days. Settings are saved on the server.
+
+`GET /api/v1/bank-alerts` uses the same sign-in and API token as the rest of the API. The app does not schedule refreshes and does not send email or desktop notifications. `clients/check_bank_alerts.py` can check that endpoint later; it stays inactive until someone runs it with credentials kept outside the repo.
+
 ## MCP
 
 Streamable HTTP at `/api/mcp`, with the same two headers. Tools: `get_net_worth`, `list_accounts`, `query_transactions`, `get_budget_status`, `get_spending_breakdown`, `list_recurring`, `list_card_credits`, `get_portfolio_holdings`, `query_trades`, `upsert_sync_batch`, `update_transaction`, `create_category_rule`, `list_wallets`, `add_wallet`, `sync_wallets`.

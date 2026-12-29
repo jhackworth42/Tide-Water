@@ -3,6 +3,7 @@ import { addDays, monthStart } from "@/lib/dates";
 import * as s from "./api/schemas";
 import { readJson, toApiError } from "./api/handle";
 import { listAccounts, KINDS } from "./accounts";
+import { getBankAlerts, updateBankAlertSettings } from "./bank-alerts";
 import { authorize } from "./auth";
 import { getBudgetStatus } from "./budgets";
 import { spendingByCategory, topMerchants } from "./cashflow";
@@ -96,6 +97,17 @@ tool({ name: "list_recurring", title: "Recurring",
     const r = await listRecurrings(a.status ?? "active");
     return { ...r, upcoming: upcomingFrom(r.items, a.upcoming_days ?? 30) };
   } });
+tool({ name: "list_bank_alerts", title: "Payment Watch",
+  description: "Upcoming cash bills and card payments against recorded bank balances. Card due dates are estimated from the stored due day. Does not send notifications.",
+  input: z.object({}), run: () => getBankAlerts() });
+tool({ name: "update_bank_alert_settings", title: "Payment Watch settings",
+  description: "Save the checking buffer, transfer lead in business days, or which bank account funds a card.",
+  input: z.object({
+    buffer: z.number().min(0).max(100000).optional(),
+    lead_business_days: z.number().int().min(3).max(14).optional(),
+    card: z.object({ card_id: z.string(), funding_account_id: z.string().nullable(), basis: z.enum(["statement", "minimum", "recurring"]), handled_date: s.date.nullable() }).optional(),
+  }),
+  run: (a) => updateBankAlertSettings(a) });
 tool({ name: "list_card_credits", title: "Card credits",
   description: "Card perks and statement credits with used and remaining amounts and expiry dates.",
   input: z.object({ account_id: z.string().optional() }), run: ({ account_id }) => getCardCredits(account_id) });

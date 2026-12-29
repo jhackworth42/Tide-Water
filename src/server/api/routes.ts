@@ -3,6 +3,7 @@ import { monthStart, rangeStart } from "@/lib/dates";
 import * as accounts from "../accounts";
 import { ask, EXAMPLES } from "../ask";
 import type { Caller } from "../auth";
+import { getBankAlerts, updateBankAlertSettings } from "../bank-alerts";
 import * as budgets from "../budgets";
 import { flowBetween, monthlyCashFlow, spendingByCategory, topMerchants } from "../cashflow";
 import * as cardBenefits from "../card-benefits";
@@ -89,6 +90,15 @@ route({ method: "POST", path: "/ask", tag: "Analytics", summary: "Answer a plain
 route({ method: "GET", path: "/ask/examples", tag: "Analytics", summary: "Questions to try", handler: async () => ({ examples: EXAMPLES }) });
 
 /* ---- accounts ---- */
+route({ method: "GET", path: "/bank-alerts", tag: "Accounts", summary: "Upcoming payment and checking balance alerts",
+  handler: () => getBankAlerts() });
+route({ method: "PATCH", path: "/bank-alerts/settings", tag: "Accounts", summary: "Set transfer lead time, cash buffer or card funding",
+  body: z.object({
+    buffer: z.number().min(0).max(100000).optional(),
+    lead_business_days: z.number().int().min(3).max(14).optional(),
+    card: z.object({ card_id: s.id, funding_account_id: s.id.nullable(), basis: z.enum(["statement", "minimum", "recurring"]),
+      handled_date: s.date.nullable() }).optional(),
+  }), handler: ({ body }) => updateBankAlertSettings(body) });
 
 route({ method: "GET", path: "/accounts", tag: "Accounts", summary: "List accounts with balances",
   query: z.object({ kind: z.enum(accounts.KINDS).optional(), include_inactive: s.flag.optional(), range: s.range.optional() }),

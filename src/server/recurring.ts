@@ -81,13 +81,16 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
        r.reimbursable, r.reimburser, r.unused,
        paid.txn_date as last_paid_date, abs(paid.amount) as last_paid_amount,
        (select abs(t.amount) from transactions t where t.recurring_id = r.recurring_id
+          and t.status = 'posted' and t.txn_date <= $1
           and abs(t.amount) <> abs(paid.amount) order by t.txn_date desc limit 1) as previous_amount
      from recurring_items r
      left join categories c on c.category_id = r.category_id
      left join accounts a on a.account_id = r.account_id
      left join account_profiles p on p.account_id = r.account_id
      left join lateral (select t.txn_date, t.amount from transactions t
-       where t.recurring_id = r.recurring_id order by t.txn_date desc limit 1) paid on true`,
+       where t.recurring_id = r.recurring_id and t.status = 'posted' and t.txn_date <= $1
+       order by t.txn_date desc limit 1) paid on true`,
+    [today],
   );
   return rows
     .map((r) => {
@@ -97,7 +100,7 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
       if (state === "active" && r.next_due_date) {
         next = nextDue(r.next_due_date, r.cadence, today);
         // A payment that already posted for this date (or a few days early) settles it.
-        if (r.last_paid_date && next && diffDays(r.last_paid_date, next) <= 3) next = nextDue(r.next_due_date, r.cadence, addDays(next, 1));
+        if (r.last_paid_date && next && diffDays(r.last_paid_date, next) >= 0 && diffDays(r.last_paid_date, next) <= 3) next = nextDue(r.next_due_date, r.cadence, addDays(next, 1));
       }
       const derivedStatus: RecurringItem["status"] = state === "stopped" && r.status === "active" ? "stopped" : r.status;
       return {
