@@ -117,3 +117,138 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Flight Deck: intentionally scoped to the optional Overview layout. */
+.flight-deck {
+  color-scheme: dark;
+  --bg: #101313;
+  --surface: #151919;
+  --raised: #242c28;
+  --line: #35423c;
+  --text: #e7ede9;
+  --muted: #a0aea6;
+  --accent: #9bb8ec;
+  --on-accent: #101313;
+  --good: #a3e3b7;
+  --bad: #f59a95;
+  --warn: #f2c38b;
+  --fd-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: clamp(12px, 2.2vw, 26px);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.flight-deck .fd-topline, .flight-deck .fd-footer {
+  display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  font: 11px/1.45 var(--fd-mono); letter-spacing: .035em; color: var(--muted);
+}
+.flight-deck .fd-topline { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.flight-deck .fd-topline span:first-child { color: var(--text); font-weight: 600; }
+.flight-deck .fd-topline i { display:inline-block; width: 6px; height: 6px; margin: 0 4px; background: var(--good); }
+.flight-deck .fd-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 0 24px; }
+.flight-deck .fd-section { min-width: 0; padding: 21px 0 19px; border-bottom: 1px solid var(--line); }
+.flight-deck .fd-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; margin-bottom: 14px; }
+.flight-deck h2, .flight-deck h3 { margin: 0; font: 500 12px/1.4 var(--fd-mono); text-transform: uppercase; letter-spacing: .035em; }
+.flight-deck .fd-more { font-size: 12px; color: var(--accent); white-space: nowrap; }
+.flight-deck .fd-more:hover { text-decoration: underline; }
+.flight-deck .fd-switch { display: flex; flex-wrap: wrap; gap: 0; }
+.flight-deck .fd-switch button { border: 1px solid var(--line); margin: 0 -1px -1px 0; background: transparent; font: 11px/1.3 var(--fd-mono); color: var(--muted); padding: 8px 7px; }
+.flight-deck .fd-switch button[aria-pressed="true"] { background: var(--raised); color: var(--good); }
+.flight-deck .fd-balance { font: 500 clamp(36px, 5.2vw, 56px)/1.1 var(--fd-mono); letter-spacing: -.055em; overflow-wrap: anywhere; }
+.flight-deck .fd-context { display: flex; flex-wrap: wrap; gap: 7px 16px; margin: 10px 0; color: var(--muted); font-size: 12px; }
+.flight-deck .fd-context b, .flight-deck .fd-chart-footer b { color: var(--text); font-weight: 500; }
+.flight-deck .fd-chart { margin: 13px 0 5px; }
+.flight-deck .fd-chart-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; color: var(--muted); font-size: 11px; }
+.flight-deck .fd-overline { font-size: 11px; color: var(--muted); margin: 0 0 12px; }
+.flight-deck .fd-flow-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.flight-deck .fd-flow-metrics div { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.flight-deck .fd-flow-metrics span,.flight-deck .fd-flow-metrics small { font-size: 11px; color: var(--muted); }
+.flight-deck .fd-flow-metrics strong { font: 500 clamp(17px,2.25vw,29px)/1.2 var(--fd-mono); letter-spacing: -.045em; overflow-wrap: anywhere; }
+.flight-deck .fd-positive { color: var(--good); }
+.flight-deck .fd-negative { color: var(--bad); }
+.flight-deck .fd-warning { color: var(--warn); }
+.flight-deck .fd-bars { display: flex; flex-direction: column; gap: 14px; margin-top: 26px; }
+.flight-deck .fd-bar-row { display: grid; grid-template-columns: 63px minmax(0,1fr) max-content; gap: 9px; align-items: center; color: var(--muted); font: 11px var(--fd-mono); }
+.flight-deck .fd-bar-row b { font-weight: 500; color: var(--text); }
+.flight-deck .fd-track { height: 7px; background: var(--raised); }
+.flight-deck .fd-track i { height: 100%; display: block; }
+.flight-deck .fd-income { background: #d4dad5; }
+.flight-deck .fd-expense { background: var(--accent); }
+.flight-deck .fd-surplus { background: var(--good); }
+.flight-deck .fd-loss { background: var(--bad); }
+.flight-deck .fd-savings { border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 22px; padding-top: 12px; color: var(--muted); font-size: 12px; }
+.flight-deck .fd-savings b { font: 500 24px var(--fd-mono); }
+.flight-deck .fd-note { margin: 9px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.flight-deck .fd-accounts, .flight-deck .fd-portfolio { grid-column: 1/-1; }
+.flight-deck .fd-account-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 9px; margin: -4px 0 17px; }
+.flight-deck .fd-account-top .fd-note { margin: 0; }
+.flight-deck .fd-buffer { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 11px; }
+.flight-deck .fd-buffer select { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 3px; min-height: 32px; padding: 3px 6px; }
+.flight-deck .fd-account-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px; }
+.flight-deck .fd-account-group { margin-bottom: 13px; }
+.flight-deck .fd-account-group h3 { color: var(--muted); margin-bottom: 7px; }
+.flight-deck .fd-account-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.flight-deck .fd-account-row { display: flex; justify-content: space-between; gap: 11px; align-items: flex-start; border-top: 1px solid var(--line); padding: 13px 0; }
+.flight-deck .fd-account-row:hover { background: var(--surface); }
+.flight-deck .fd-account-label, .flight-deck .fd-account-value { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.flight-deck .fd-account-label b { font-size: 13px; font-weight: 550; }
+.flight-deck .fd-account-value { align-items: flex-end; text-align: right; }
+.flight-deck .fd-account-value b { font: 500 17px/1.25 var(--fd-mono); white-space: nowrap; }
+.flight-deck .fd-account-label small, .flight-deck .fd-account-value small { font-size: 11px; color: var(--muted); }
+.flight-deck .fd-drivers-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 20px 0 13px; }
+.flight-deck .fd-driver { display:grid; grid-template-columns: minmax(0,1fr) minmax(75px,1fr) minmax(85px,max-content); gap: 12px; align-items:center; border-top:1px solid var(--line); padding: 10px 0; }
+.flight-deck .fd-driver small { display:block; color:var(--muted); font-size:11px; overflow-wrap:anywhere; }
+.flight-deck .fd-driver b { font-weight:500; font-size:13px; }
+.flight-deck .fd-driver-number { text-align:right; }
+.flight-deck .fd-driver-track { position:relative; height:10px; }
+.flight-deck .fd-driver-zero { position:absolute; left:50%; top:-3px; bottom:-3px; width:1px; background:var(--muted); }
+.flight-deck .fd-driver-track i { position:absolute; height:8px; top:1px; }
+.flight-deck .fd-driver-track .gain { left:50%; background:var(--good); }
+.flight-deck .fd-driver-track .loss { right:50%; background:var(--bad); }
+.flight-deck .fd-event-list li { display:grid; grid-template-columns: 58px minmax(0,1fr) max-content; gap:9px; padding:11px 0; border-top:1px solid var(--line); font-size:13px; }
+.flight-deck .fd-event-list time { font:11px/1.5 var(--fd-mono); color:var(--muted); }
+.flight-deck .fd-event-list b { font-weight:500; }
+.flight-deck .fd-transaction-list > li { padding-left: 0; padding-right: 0; }
+.flight-deck .fd-footer { padding-top: 15px; }
+@media(max-width:1100px) {
+  .flight-deck .fd-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media(max-width:640px) {
+  .flight-deck .fd-account-columns { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .flight-deck .fd-section { padding-top: 18px; padding-bottom: 18px; }
+  .flight-deck .fd-switch button { min-height: 40px; padding-inline: 8px; }
+  .flight-deck .fd-driver { grid-template-columns:minmax(0,1fr) minmax(48px,.60fr) max-content; gap:7px; }
+  .flight-deck .fd-balance { font-size: clamp(32px,9vw,46px); }
+}
+.flight-deck .fd-transactions { grid-column: 1/-1; }
+.flight-deck .fd-transaction-switch { margin-bottom: 10px; }
+@media(min-width: 1300px) {
+  .flight-deck .fd-accounts, .flight-deck .fd-portfolio { grid-column: auto; }
+  .flight-deck .fd-accounts .fd-account-columns { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .flight-deck .fd-portfolio .fd-flow-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 10px; }
+  .flight-deck .fd-portfolio .fd-flow-metrics > div:first-child { grid-column: 1/-1; }
+  .flight-deck .fd-account-row { padding-block: 10px; }
+}
+
+/* Payment watch, kept inside the account section (not a second liquidity card). */
+.flight-deck .fd-alert-panel { background: var(--surface); border: 1px solid var(--line); padding: 13px; margin-bottom: 19px; border-radius: 5px; }
+.flight-deck .fd-alert-panel h3 { font-size: 13px; }
+.flight-deck .fd-alert-panel small { color: var(--muted); font-size: 11px; }
+.flight-deck .fd-alert-row { padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.flight-deck .fd-alert-row > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.flight-deck .fd-alert-row b { font-size: 12px; }
+.flight-deck .fd-alert-value { text-align: right; align-items: flex-end; }
+.flight-deck .fd-alert-value b { font-family: var(--fd-mono); }
+.flight-deck .fd-alert-controls { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 14px; }
+.flight-deck .fd-card-config { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.flight-deck .fd-card-config > b { font-size: 12px; flex-basis: 100%; }
+.flight-deck .fd-buffer select { max-width: min(180px, 45vw); }
+.flight-deck .fd-alert-panel { scroll-margin-top: 68px; }
+.flight-deck .fd-alert-row .fd-alert-value { flex-shrink: 0; max-width: 45%; }
+.flight-deck .fd-alert-value b { white-space: nowrap; }
+.flight-deck .fd-watch-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 12px; background: var(--surface); }
+.flight-deck .fd-watch-strip span:first-child { font-weight: 600; }
+.flight-deck .fd-watch-strip span:last-child { margin-left: auto; }
