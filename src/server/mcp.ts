@@ -13,6 +13,7 @@ import { listCardOffers, patchCardOffer, putCardOffers } from "./card-offers";
 import { getCardCredits } from "./credits";
 import { badRequest } from "./errors";
 import { getHoldings, getPortfolio, listTrades } from "./investments";
+import { syncKraken } from "./kraken";
 import { COMPARE, getCounterfactual, getPerformance, getSecurity, listLots, listSecurities, PERIODS } from "./securities";
 import { getNetWorth } from "./networth";
 import { createOpportunity, listOpportunities, patchOpportunity } from "./opportunities";
@@ -180,6 +181,10 @@ tool({ name: "add_wallet", title: "Track a wallet", write: true, open: true,
   description: "Track a crypto wallet by its public address and load its balances, positions and Hyperliquid trades. Never send a private key or recovery phrase.",
   input: s.walletCreate,
   run: async (a) => syncWallet((await addWallet(a)).id) });
+tool({ name: "sync_exchanges", title: "Sync exchanges", write: true, open: true,
+  description: "Refresh Kraken balances, ledger entries and trades when the read-only key is set. Stays idle when the key is missing.",
+  input: z.object({}),
+  run: () => syncKraken(true) });
 tool({ name: "sync_wallets", title: "Sync wallets", write: true, open: true,
   description: "Refresh one wallet, or every enabled wallet when wallet_id is left out. Safe to repeat. Check last_sync_status and last_sync_error: a chain that fails keeps its last known balance.",
   input: z.object({ wallet_id: s.id.optional() }),

@@ -87,6 +87,8 @@ Only the contracts listed in `src/server/chain/` count, because anyone can send 
 
 Flight Deck is an optional overview. The Classic / Flight Deck choice is stored in this browser. Payment Watch uses recorded cash balances, posted recurring bills, and card statement or minimum amounts. Card due dates are estimated from each card's stored due day. Link each card to the bank account that pays it in Flight Deck alert settings. The default checking buffer is $500 and the default transfer lead is 7 business days. Settings are saved on the server.
 
+Coinbase crypto holdings are stored even when the feed leaves the ticker blank and puts the coin in `unofficial_currency_code`, including institution `ins_101967`. Kraken is optional: set `KRAKEN_API_KEY` and `KRAKEN_API_SECRET` to a read-only key (Query Funds, Query Ledger Entries, Query Closed Orders & Trades). With no key, Kraken stays idle. `POST /api/v1/exchanges/sync` refreshes it. Hyperliquid holdings keep one priced set per address, and the MAX token stays excluded.
+
 `GET /api/v1/bank-alerts` uses the same sign-in and API token as the rest of the API. The app does not schedule refreshes and does not send email or desktop notifications. `clients/check_bank_alerts.py` can check that endpoint later; it stays inactive until someone runs it with credentials kept outside the repo.
 
 ## MCP

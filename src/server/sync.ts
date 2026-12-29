@@ -4,6 +4,7 @@ import { createCategory, listCategories } from "./categories";
 import { insertRows, sql, withTx, type Query } from "./db";
 import { linkRecurring, syncDetected } from "./recurring";
 import { dedupeHyperliquidTrades } from "./trade-dedupe";
+import { normalizeAccount, normalizePosition, normalizeTrade, type Row as InvestRow } from "./investment-rows";
 import { listRules, ruleEngine } from "./rules";
 import { getToday, newId, stableHash } from "./settings";
 
@@ -86,15 +87,24 @@ async function ensureAccounts(q: Query, rows: Row[], source: string) {
   for (const r of rows) if (r.account_id) seen.set(r.account_id as string, r);
   if (seen.size === 0) return;
   const added = await q<{ account_id: string; account_type: string | null; account_name: string | null }>(
-    `insert into accounts (account_id, institution, account_name, source, active)
-     select account_id, institution, account_name, source, true
+    `insert into accounts (account_id, institution, account_name, account_type, source, active)
+     select account_id, institution, account_name, account_type, source, true
      from jsonb_populate_recordset(null::accounts, $1::jsonb) on conflict do nothing
      returning account_id, account_type, account_name`,
     [JSON.stringify([...seen.values()].map((r) => ({
-      account_id: r.account_id, institution: r.institution, account_name: r.account_name, source: r.source ?? source,
+      account_id: r.account_id, institution: r.institution, account_name: r.account_name,
+      account_type: r.account_type, source: r.source ?? source,
     })))],
   );
   for (const a of added) await saveProfile(q, a);
+  // An account created earlier without a type picks up the type this batch now knows.
+  for (const r of seen.values()) {
+    if (!r.account_type) continue;
+    await q(
+      "update accounts set account_type = $2 where account_id = $1 and (account_type is null or account_type = '')",
+      [r.account_id, r.account_type],
+    );
+  }
 }
 
 async function upsertLedger(q: Query, table: LedgerTable, input: Row[], source: string, update?: boolean): Promise<SyncCounts> {
@@ -136,7 +146,7 @@ async function syncAccounts(q: Query, rows: Row[], source: string, update?: bool
   const today = await getToday(q);
   for (const r of rows) {
     const profile = Object.fromEntries(PROFILE_FIELDS.filter((f) => r[f] !== undefined).map((f) => [f, r[f]]));
-    await saveProfile(q, r as { account_id: string }, profile);
+    await saveProfile(q, r as { account_id: string; account_type?: string | null; account_name?: string | null }, profile);
     if (typeof r.balance === "number") {
       await setBalance(q, r.account_id as string, (r.balance_date as string) ?? today, r.balance, (r.source as string) ?? source);
     }
@@ -356,15 +366,19 @@ export async function syncBatch(batch: SyncBatch, hooks: SyncHooks = {}) {
   const source = batch.source ?? "api";
   const run_id = batch.run_id ?? newRunId();
   const started_at = nowUtc();
+  const today = await getToday();
   try {
     const saved = await withTx(async (q) => {
       const results: Record<string, SyncCounts & { unknown_categories?: string[] }> = {};
       await hooks.before?.(q);
-      if (batch.accounts) results.accounts = await syncAccounts(q, batch.accounts, source, batch.update);
-      if (batch.positions) results.positions = await syncPositions(q, batch.positions, source, batch.update);
+      const accounts = batch.accounts?.map((row) => normalizeAccount(row));
+      const positions = batch.positions?.map((row) => normalizePosition(row as InvestRow, today)).filter((row) => row.asset);
+      const trades = batch.trades?.map((row) => normalizeTrade(row as InvestRow, today)).filter((row): row is InvestRow => row != null && Boolean(row.asset));
+      if (accounts) results.accounts = await syncAccounts(q, accounts, source, batch.update);
+      if (positions) results.positions = await syncPositions(q, positions, source, batch.update);
       if (batch.balances) results.balances = await syncBalances(q, batch.balances, source);
-      if (batch.trades) {
-        results.trades = await upsertLedger(q, "trades", batch.trades, source, batch.update);
+      if (trades) {
+        results.trades = await upsertLedger(q, "trades", trades, source, batch.update);
         await dedupeHyperliquidTrades(q);
       }
       if (batch.cash_flows) results.cash_flows = await upsertLedger(q, "cash_flows", batch.cash_flows, source, batch.update);

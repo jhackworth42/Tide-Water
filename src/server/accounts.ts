@@ -45,7 +45,7 @@ export function kindFromType(type: string | null | undefined, name?: string | nu
   const s = `${type ?? ""} ${name ?? ""}`.toLowerCase();
   if (/credit/.test(s) && !/credit union/.test(s)) return "credit";
   if (/loan|mortgage|heloc|liabilit/.test(s)) return "loan";
-  if (/crypto|wallet|bitcoin|ethereum|onchain|defi|exchange/.test(s)) return "crypto";
+  if (/crypto|wallet|bitcoin|ethereum|onchain|defi|exchange|coinbase|kraken/.test(s)) return "crypto";
   if (/broker|invest|ira\b|401|403|457|roth|hsa|529|retire|pension|stock|trust|margin/.test(s)) return "investment";
   if (/check|saving|cash|money market|deposit|\bcd\b|bank/.test(s)) return "cash";
   if (/property|real estate|vehicle|house/.test(s)) return "property";

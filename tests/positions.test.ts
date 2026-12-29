@@ -1,0 +1,111 @@
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { priceSymbol } from "@/server/prices";
+import { call } from "./helpers";
+
+beforeAll(async () => {
+  await call("POST", "/data/clear-sample", {});
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env.KRAKEN_API_KEY;
+  delete process.env.KRAKEN_API_SECRET;
+});
+
+test("Zcash is quoted as ZEC-USD", () => {
+  expect(priceSymbol("ZEC").symbol).toBe("ZEC-USD");
+  expect(priceSymbol("ZEC", true).symbol).toBe("ZEC-USD");
+});
+
+test("Coinbase crypto holdings keep the unofficial ticker, price and cost basis", async () => {
+  const pushed = await call("POST", "/sync/batch", {
+    source: "plaid",
+    accounts: [{
+      account_id: "cb-1", institution_id: "ins_101967", name: "Coinbase Crypto", type: "investment", subtype: "crypto exchange",
+    }],
+    positions: [{
+      account_id: "cb-1", institution_id: "ins_101967", snapshot_date: "2026-12-28",
+      unofficial_currency_code: "ZEC", security_type: "cryptocurrency", quantity: 2,
+      institution_price: 50, institution_value: 100, cost_basis: 80,
+    }],
+    trades: [{
+      account_id: "cb-1", institution_id: "ins_101967", investment_transaction_id: "cb-fill-1",
+      date: "2026-12-20", transaction_datetime: "2026-12-20T15:04:05Z",
+      unofficial_currency_code: "ZEC", security_type: "cryptocurrency", type: "buy",
+      quantity: 2, price: 40, amount: 80, fees: 1,
+    }],
+  });
+  expect(pushed.status).toBe(200);
+  const account = (await call("GET", "/accounts/cb-1")).body;
+  expect(account).toMatchObject({ institution: "Coinbase", kind: "crypto" });
+  const holdings = (await call("GET", "/holdings?account_id=cb-1")).body.items;
+  expect(holdings).toMatchObject([{ asset: "ZEC", quantity: 2, price: 50, value: 100, cost_basis: 80, asset_class: "Crypto" }]);
+  const trades = (await call("GET", "/trades?account_id=cb-1")).body.items;
+  expect(trades).toMatchObject([{ asset: "ZEC", side: "buy", quantity: 2, price: 40, trade_ts_utc: "2026-12-20 15:04:05" }]);
+  const portfolio = (await call("GET", "/investments?account_id=cb-1")).body;
+  expect(portfolio.holdings.some((h: { asset: string }) => h.asset === "ZEC")).toBe(true);
+});
+
+test("Hyperliquid keeps the priced holdings and drops the zero-dollar copy and MAX", async () => {
+  await call("POST", "/sync/batch", {
+    source: "wallet",
+    accounts: [{ account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", account_type: "crypto" }],
+    positions: [
+      { snapshot_date: "2026-12-28", account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", asset: "HYPE", quantity: 144.96, price: 20, value_usd: 2899.2 },
+      { snapshot_date: "2026-12-28", account_id: "hl-wallet", institution: "Hyperliquid", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", asset: "USDC", quantity: 10, price: 1, value_usd: 10 },
+    ],
+  });
+  await call("POST", "/sync/batch", {
+    source: "hyperliquid",
+    accounts: [{ account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", account_type: "crypto" }],
+    positions: [
+      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "HYPE", quantity: 144.96, price: 0, value_usd: 0 },
+      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "USDC", quantity: 10, price: 0, value_usd: 0 },
+      { snapshot_date: "2026-12-28", account_id: "hl-copy", institution: "Hyperliquid", account_name: "Hyperliquid 0x6f65…099d", asset: "MAX", quantity: 1000, price: 0, value_usd: 0 },
+    ],
+  });
+  const holdings = (await call("GET", "/holdings")).body.items as { account_id: string; asset: string; value: number }[];
+  const mine = holdings.filter((h) => h.account_id === "hl-wallet" || h.account_id === "hl-copy");
+  expect(mine.map((h) => h.asset).sort()).toEqual(["HYPE", "USDC"]);
+  expect(mine.every((h) => h.account_id === "hl-wallet" && h.value > 0)).toBe(true);
+  const portfolio = (await call("GET", "/investments")).body;
+  expect(portfolio.accounts.some((a: { account_id: string }) => a.account_id === "hl-copy")).toBe(false);
+  expect(portfolio.holdings.some((h: { asset: string }) => h.asset === "MAX")).toBe(false);
+});
+
+test("Kraken stays idle without keys and records balances and trades when the key is set", async () => {
+  const idle = await call("POST", "/exchanges/sync", {});
+  expect(idle.status).toBe(200);
+  expect(idle.body).toMatchObject({ status: "idle" });
+
+  process.env.KRAKEN_API_KEY = "public-key";
+  process.env.KRAKEN_API_SECRET = Buffer.from("kraken-secret").toString("base64");
+  vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
+    const path = String(url);
+    if (path.includes("/0/private/Balance")) {
+      return Response.json({ error: [], result: { ZEC: "1.5", USD: "0" } });
+    }
+    if (path.includes("/0/private/TradesHistory")) {
+      return Response.json({ error: [], result: { trades: { "T-1": { ordertxid: "O-1", pair: "ZECUSD", time: 1767225600.25, type: "buy", price: "40", cost: "60", fee: "0.1", vol: "1.5" } } } });
+    }
+    if (path.includes("/0/private/Ledgers")) {
+      return Response.json({ error: [], result: { ledger: {
+        "L-trade": { refid: "T-1", time: 1767225600.25, type: "trade", asset: "ZEC", amount: "1.5", fee: "0" },
+        "L-dep": { refid: "D-1", time: 1767139200, type: "deposit", asset: "ZEC", amount: "1.5", fee: "0" },
+      } } });
+    }
+    if (path.includes("finance.yahoo.com")) {
+      return Response.json({ chart: { result: [{ timestamp: [1767225600], indicators: { quote: [{ close: [42] }] } }] } });
+    }
+    throw new Error(`unexpected ${path} ${init?.body ?? ""}`);
+  });
+
+  const synced = await call("POST", "/exchanges/sync", {});
+  expect(synced.body.status).toBe("ok");
+  const holdings = (await call("GET", "/holdings?account_id=kraken")).body.items;
+  expect(holdings).toMatchObject([{ asset: "ZEC", quantity: 1.5, price: 42 }]);
+  const trades = (await call("GET", "/trades?account_id=kraken&limit=20")).body.items as { raw_type: string; trade_ts_utc: string; asset: string }[];
+  expect(trades.some((t) => t.raw_type === "buy" && t.trade_ts_utc.startsWith("2026-01-01 00:00:00"))).toBe(true);
+  expect(trades.filter((t) => t.asset === "ZEC" && t.raw_type === "trade")).toHaveLength(0);
+  expect(trades.some((t) => t.raw_type === "deposit")).toBe(true);
+});

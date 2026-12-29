@@ -82,6 +82,11 @@ export const accountRow = z.object({
   last4: optional(text(20)),
   source: optional(text(100)),
   active: optional(z.boolean()),
+  institution_id: optional(text(40)),
+  subtype: optional(text(80)),
+  type: optional(text(80)),
+  name: optional(text(200)),
+  official_name: optional(text(200)),
   ...profile,
   balance: balance.optional(),
   balance_date: date.optional(),
@@ -105,6 +110,19 @@ export const tradeRow = z.object({
   tx_hash: optional(text(200)),
   raw_type: optional(text(200)),
   is_cash_sweep: optional(z.boolean()),
+  institution_id: optional(text(40)),
+  ticker_symbol: optional(text(100)),
+  unofficial_currency_code: optional(text(40)),
+  iso_currency_code: optional(text(20)),
+  security_name: optional(text(300)),
+  security_type: optional(text(80)),
+  investment_transaction_id: optional(text(200)),
+  type: optional(text(80)),
+  subtype: optional(text(80)),
+  amount: optional(num),
+  fees: optional(num),
+  date: optional(date),
+  transaction_datetime: optional(timestampUtc),
 });
 
 export const cashFlowRow = z.object({
@@ -121,7 +139,7 @@ export const cashFlowRow = z.object({
 
 export const positionRow = z.object({
   snapshot_key: id.optional().describe("Primary key. Derived from source, account, date and asset when left out."),
-  snapshot_date: date,
+  snapshot_date: date.optional().describe("Defaults to today when a holdings pull leaves the date out."),
   ...person,
   asset: optional(text(100)),
   asset_name: optional(text(300)),
@@ -129,6 +147,19 @@ export const positionRow = z.object({
   price: optional(num),
   value_usd: optional(num),
   cost_basis_usd: optional(num),
+  institution_id: optional(text(40)),
+  ticker_symbol: optional(text(100)),
+  unofficial_currency_code: optional(text(40)),
+  iso_currency_code: optional(text(20)),
+  security_name: optional(text(300)),
+  security_type: optional(text(80)),
+  institution_price: optional(num),
+  institution_value: optional(num),
+  cost_basis: optional(num),
+  institution_price_as_of: optional(text(40)),
+  account_type: optional(text(100)),
+  name: optional(text(200)),
+  official_name: optional(text(200)),
 });
 
 export const balanceRow = z.object({

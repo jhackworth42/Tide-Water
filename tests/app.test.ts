@@ -116,7 +116,7 @@ test("MCP lists every tool, runs them, and reports failures as tool errors", asy
     "list_bank_alerts", "update_bank_alert_settings",
     "list_card_credits", "get_portfolio_holdings", "query_trades", "list_securities", "list_security_lots", "get_investment_performance", "get_investment_counterfactual",
     "upsert_sync_batch", "update_transaction", "create_category_rule",
-    "list_wallets", "add_wallet", "sync_wallets", "update_recurring", "detect_recurring",
+    "list_wallets", "add_wallet", "sync_exchanges", "sync_wallets", "update_recurring", "detect_recurring",
     "list_reimbursements", "update_reimbursement", "match_reimbursements", "list_opportunities", "create_opportunity", "update_opportunity",
     "put_card_benefit_catalog", "list_card_benefits", "update_card_benefit",
     "put_card_offers", "list_card_offers", "update_card_offer",

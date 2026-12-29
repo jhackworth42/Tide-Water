@@ -1,5 +1,8 @@
 const cache = new Map<string, { at: number; closes: Close[] }>();
-const CRYPTO = new Set(["BTC", "ETH", "SOL", "USDC", "USDT", "DOGE", "ADA", "AVAX", "MATIC", "LINK", "DOT", "XRP", "LTC"]);
+const CRYPTO = new Set([
+  "BTC", "ETH", "SOL", "USDC", "USDT", "DOGE", "ADA", "AVAX", "MATIC", "LINK", "DOT", "XRP", "LTC",
+  "ZEC", "HYPE", "BCH", "XLM", "ATOM", "UNI", "AAVE", "SHIB", "XTZ", "ALGO", "FIL", "NEAR", "APT",
+]);
 const CASH = new Set(["CASH", "USD", "USDC", "USDT", "USDH", "USDT0", "USDE"]);
 /** Wrapped or bridged coins that should use the underlying coin's USD price. */
 const ALIAS: Record<string, string> = { WETH: "ETH", UETH: "ETH", USOL: "SOL", WBTC: "BTC", CBBTC: "BTC" };
@@ -12,13 +15,13 @@ const CRYPTO_QUOTE: Record<string, string[]> = {
 export type Close = { date: string; close: number };
 
 /** Yahoo symbol for a ledger ticker. Perps use the spot coin and are labeled as an approximation. */
-export function priceSymbol(asset: string) {
+export function priceSymbol(asset: string, crypto = false) {
   const raw = asset.toUpperCase();
   if (raw.endsWith("-USD") && !ALIAS[raw.replace(/-USD$/, "")]) return { symbol: raw, approximated: false, cash: false };
   const stripped = raw.replace(/-PERP$/, "").replace(/-USD$/, "");
   const base = ALIAS[stripped] ?? (stripped === "ARB" ? "ARB11841" : stripped);
   if (CASH.has(base)) return { symbol: base, approximated: false, cash: true };
-  if (CRYPTO.has(base) || raw.endsWith("-PERP") || ALIAS[stripped] || stripped === "ARB") {
+  if (crypto || CRYPTO.has(base) || raw.endsWith("-PERP") || ALIAS[stripped] || stripped === "ARB") {
     return { symbol: `${base}-USD`, approximated: raw.endsWith("-PERP") || Boolean(ALIAS[stripped]), cash: false };
   }
   return { symbol: base.replace(".", "-"), approximated: false, cash: false };
@@ -55,8 +58,8 @@ async function yahoo(symbol: string, from: string, to: string): Promise<Close[]>
 }
 
 /** Daily closes from Yahoo's public chart. Failures return an empty list. Cached for 30 minutes. */
-export async function historicalCloses(asset: string, from: string, to: string) {
-  const mapped = priceSymbol(asset);
+export async function historicalCloses(asset: string, from: string, to: string, opts: { crypto?: boolean } = {}) {
+  const mapped = priceSymbol(asset, opts.crypto);
   if (mapped.cash) return { ...mapped, closes: [] as Close[] };
   const key = `${mapped.symbol}|${from}|${to}`;
   const hit = cache.get(key);

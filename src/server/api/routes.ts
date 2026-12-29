@@ -24,6 +24,7 @@ import * as reimbursements from "../reimbursements";
 import * as rules from "../rules";
 import * as seed from "../seed";
 import { getSetting, getToday, setSetting } from "../settings";
+import { syncKraken } from "../kraken";
 import { listRuns, syncBatch } from "../sync";
 import * as transactions from "../transactions";
 import * as wallets from "../wallets";
@@ -405,6 +406,10 @@ route({ method: "PATCH", path: "/goals/{goal_id}", tag: "Goals", summary: "Edit 
   handler: ({ params, body }) => goals.saveGoal(params.goal_id, body) });
 route({ method: "DELETE", path: "/goals/{goal_id}", tag: "Goals", summary: "Delete a savings goal",
   handler: ({ params }) => goals.deleteGoal(params.goal_id) });
+route({ method: "POST", path: "/exchanges/sync", tag: "Investments",
+  summary: "Refresh the optional Kraken connector",
+  description: "Reads Kraken balances, ledger entries and trades when KRAKEN_API_KEY and KRAKEN_API_SECRET are set. Does nothing when they are not.",
+  body: none, handler: () => syncKraken(true) });
 route({ method: "GET", path: "/holdings", tag: "Investments", summary: "Latest positions in every account",
   query: z.object({ account_id: s.id.optional(), asset_class: z.string().max(100).optional() }),
   handler: async ({ query }) => ({ items: await investments.getHoldings(query) }) });
