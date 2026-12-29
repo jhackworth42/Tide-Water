@@ -74,15 +74,15 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
      left join accounts a on a.account_id = r.account_id
      left join account_profiles p on p.account_id = r.account_id
      left join lateral (select t.txn_date, t.amount from transactions t
-       where t.recurring_id = r.recurring_id order by t.txn_date desc limit 1) paid on true
+       where t.recurring_id = r.recurring_id and t.status = 'posted' and t.txn_date <= $2 order by t.txn_date desc limit 1) paid on true
      where $1::text is null or r.status = $1`,
-    [status ?? null],
+    [status ?? null, today],
   );
   return rows
     .map((r) => {
       let next = nextDue(r.next_due_date, r.cadence, today);
       // A payment that already posted for this date (or a few days early) settles it.
-      if (r.last_paid_date && diffDays(r.last_paid_date, next) <= 3) next = nextDue(r.next_due_date, r.cadence, addDays(next, 1));
+      if (r.last_paid_date && diffDays(r.last_paid_date, next) >= 0 && diffDays(r.last_paid_date, next) <= 3) next = nextDue(r.next_due_date, r.cadence, addDays(next, 1));
       return {
         ...r,
         next_due_date: next,

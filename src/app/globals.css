@@ -232,3 +232,23 @@
   .flight-deck .fd-portfolio .fd-flow-metrics > div:first-child { grid-column: 1/-1; }
   .flight-deck .fd-account-row { padding-block: 10px; }
 }
+
+/* Payment watch, kept inside the account section (not a second liquidity card). */
+.flight-deck .fd-alert-panel { background: var(--surface); border: 1px solid var(--line); padding: 13px; margin-bottom: 19px; border-radius: 5px; }
+.flight-deck .fd-alert-panel h3 { font-size: 13px; }
+.flight-deck .fd-alert-panel small { color: var(--muted); font-size: 11px; }
+.flight-deck .fd-alert-row { padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.flight-deck .fd-alert-row > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.flight-deck .fd-alert-row b { font-size: 12px; }
+.flight-deck .fd-alert-value { text-align: right; align-items: flex-end; }
+.flight-deck .fd-alert-value b { font-family: var(--fd-mono); }
+.flight-deck .fd-alert-controls { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 14px; }
+.flight-deck .fd-card-config { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.flight-deck .fd-card-config > b { font-size: 12px; flex-basis: 100%; }
+.flight-deck .fd-buffer select { max-width: min(180px, 45vw); }
+.flight-deck .fd-alert-panel { scroll-margin-top: 68px; }
+.flight-deck .fd-alert-row .fd-alert-value { flex-shrink: 0; max-width: 45%; }
+.flight-deck .fd-alert-value b { white-space: nowrap; }
+.flight-deck .fd-watch-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 12px; background: var(--surface); }
+.flight-deck .fd-watch-strip span:first-child { font-weight: 600; }
+.flight-deck .fd-watch-strip span:last-child { margin-left: auto; }

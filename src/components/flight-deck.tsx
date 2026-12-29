@@ -5,11 +5,12 @@ import { useState, type ReactNode } from "react";
 import { AreaChart } from "@/components/charts";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
 import { cn } from "@/components/ui";
-import { useApi } from "@/lib/api";
+import { send, useApi } from "@/lib/api";
 import { diffDays, formatFull, formatMonth, formatShort, RANGES, type Range } from "@/lib/dates";
 import { bankKind, investmentDrivers, type DriverBasis } from "@/lib/flight-deck";
 import { money, money0, percent, signed0, signedPercent } from "@/lib/format";
-import { useStored } from "@/lib/hooks";
+import type { BankAlert, CardFunding } from "@/lib/bank-alerts";
+import type { getBankAlerts } from "@/server/bank-alerts";
 import type { Account } from "@/server/accounts";
 import type { Holding } from "@/server/investments";
 import type { getOverview } from "@/server/overview";
@@ -74,17 +75,74 @@ function CashFlow({ data, date }: { data: Overview["cash_flow"]; date: string })
   </Section>;
 }
 
+type BankAlerts = Awaited<ReturnType<typeof getBankAlerts>>;
+
+function AlertRow({ alert, today }: { alert: BankAlert; today: string }) {
+  const labels = {
+    shortfall: "Projected shortfall", buffer: "Below cash buffer", stale: "Refresh balance",
+    unassigned: "Assign funding account", unknown_amount: "Confirm payment amount", due: "Upcoming payments",
+  };
+  const status = alert.severity === "urgent" ? "fd-negative" : alert.severity === "warning" ? "fd-warning" : "";
+  const risk = alert.kind === "shortfall" || alert.kind === "buffer";
+  return <li className="fd-alert-row">
+    <div><b className={status}>{labels[alert.kind]} · {alert.name}</b>
+      {alert.kind === "stale" ? <small>{alert.date ? `Last balance: ${formatShort(alert.date)}` : "No balance recorded"}</small> :
+        <small>{alert.date ? `${risk ? "At risk from" : "Due"} ${formatShort(alert.date)}` : ""}{risk && alert.start_by ? ` · ${alert.start_by <= today ? "Review transfer now" : `Start transfer by ${formatShort(alert.start_by)}`}` : ""}</small>}
+      {alert.payments.length > 0 && <small>{alert.payments.map(p => `${p.name} · ${formatShort(p.date)}${p.amount === null ? "" : " · "+money(p.amount)}`).join(" / ")}</small>}
+    </div>
+    <div className="fd-alert-value">
+      {alert.amount !== null && <b className={status}>{money(alert.amount)}</b>}
+      {risk && <small>Estimated top-up incl. buffer</small>}
+      {alert.projected !== null && <small>After payments {money(alert.projected)}</small>}
+    </div>
+  </li>;
+}
+
 function BankAccounts({ today }: { today: string }) {
-  const {data, error} = useApi<{items: Account[]}>("/accounts");
-  const [buffer, setBuffer] = useStored<string>("flight-checking-buffer", "500");
-  const threshold = Number.isFinite(Number(buffer)) ? Number(buffer) : 500;
+  const {data, error} = useApi<{items: Account[]}>("/accounts", {refreshInterval: 60_000});
+  const {data: forecast, error: forecastError} = useApi<BankAlerts>("/bank-alerts", {refreshInterval: 60_000});
+  const [expanded, setExpanded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const threshold = forecast?.settings.buffer ?? 500;
   const all = data?.items ?? [];
   const bank = all.filter((a) => a.kind === "cash").sort((a, b) => a.balance - b.balance);
   const cards = all.filter((a) => a.kind === "credit").sort((a, b) => (a.next_due_date ?? "9999").localeCompare(b.next_due_date ?? "9999") || b.balance - a.balance);
+  const patch = async (body: {buffer?: number; lead_business_days?: number; card?: CardFunding}) => {
+    setSaving(true);
+    try { await send("PATCH", "/bank-alerts/settings", body); }
+    finally { setSaving(false); }
+  };
+  const cardConfig = (a: Account): CardFunding => forecast?.settings.cards.find(c => c.card_id === a.account_id) ?? {
+    card_id: a.account_id, funding_account_id: null, basis: "statement", handled_date: null,
+  };
   return <Section title="Bank accounts & cards" action={<More href="/accounts">All accounts</More>} className="fd-accounts">
     <div className="fd-account-top">
-      <Note>Last recorded balances, not live available funds. Pending debits may be missing.</Note>
-      <label className="fd-buffer">Checking alert below <select aria-label="Checking low balance alert" value={String(threshold)} onChange={(e) => setBuffer(e.target.value)}>{[0,250,500,1000,2000].map((n) => <option key={n} value={n}>{money0(n)}</option>)}</select></label>
+      <Note>Recorded balances. Pending charges may be missing.</Note>
+      <button type="button" className="fd-more" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>{expanded ? "Hide alert settings" : "Alert settings"} <span aria-hidden>{expanded ? "−" : "+"}</span></button>
+    </div>
+    <div className="fd-alert-panel" id="payment-watch">
+      <div className="fd-account-title"><h3>Payment watch</h3>{forecast && <small>Through {formatShort(forecast.through)}</small>}</div>
+      {forecastError ? <Note>Could not refresh alerts. Do not rely on the last forecast.</Note> : !forecast ? <Note>Checking upcoming payments…</Note> :
+        forecast.alerts.length ? <ul aria-live="polite">{forecast.alerts.map(a => <AlertRow key={a.id} alert={a} today={forecast.today}/>)}</ul> :
+        <Note>No known payment or balance warnings in this window.</Note>}
+      <Note>Forecast excludes expected deposits, untracked payments and pending transfers. Verify scheduled card amounts and paid status. Weekday lead time excludes weekends, not bank holidays.</Note>
+      {expanded && forecast && <>
+        <div className="fd-alert-controls">
+          <label className="fd-buffer">Checking buffer <select disabled={saving} value={threshold} onChange={e=>void patch({buffer:Number(e.target.value)})}>{[...new Set([0,250,500,1000,2000,threshold])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{money0(n)}</option>)}</select></label>
+          <label className="fd-buffer">Alert lead <select disabled={saving} value={forecast.settings.lead_business_days} onChange={e=>void patch({lead_business_days:Number(e.target.value)})}>{[...new Set([3,5,7,10,14,forecast.settings.lead_business_days])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n} business days</option>)}</select></label>
+        </div>
+        {cards.length > 0 && <><Note>Choose the bank that pays each card; use either the statement or minimum payment amount. If already tracked as a recurring bill, select that instead to avoid double counting.</Note>
+          {cards.map(a => {
+            const c = cardConfig(a);
+            return <div className="fd-card-config" key={a.account_id}>
+              <b>{a.name}</b>
+              <label className="fd-buffer">Pays from <select disabled={saving || c.basis==="recurring"} value={c.funding_account_id ?? ""} onChange={e=>void patch({card:{...c,funding_account_id:e.target.value || null}})}><option value="">Unassigned</option>{bank.map(b=><option key={b.account_id} value={b.account_id}>{b.name}</option>)}</select></label>
+              <label className="fd-buffer">Amount <select disabled={saving} value={c.basis} onChange={e=>void patch({card:{...c,basis:e.target.value as CardFunding["basis"]}})}><option value="statement">Statement</option><option value="minimum">Minimum</option><option value="recurring">Tracked in recurring</option></select></label>
+              {a.next_due_date && <label className="fd-buffer"><input type="checkbox" disabled={saving || c.basis==="recurring"} checked={c.handled_date===a.next_due_date} onChange={e=>void patch({card:{...c,handled_date:e.target.checked?a.next_due_date:null}})}/> {formatShort(a.next_due_date)} payment handled</label>}
+            </div>;
+          })}
+        </>}
+      </>}
     </div>
     {!data ? <Note>{error ? "Could not load account balances." : "Loading account balances…"}</Note> : <div className="fd-account-columns">
       <div>{(["Checking", "Savings", "Other cash"] as const).map((group) => {
@@ -103,9 +161,11 @@ function BankAccounts({ today }: { today: string }) {
       })}</div>
       <div className="fd-account-group"><div className="fd-account-title"><h3>Credit cards</h3><More href="/cards">Benefits</More></div>
         {cards.length === 0 ? <Note>No credit cards recorded.</Note> : <ul>{cards.map((a) => {
+          const c = cardConfig(a);
           const dueDays = a.next_due_date ? diffDays(today, a.next_due_date) : null;
+          const handled = !!a.next_due_date && c.handled_date===a.next_due_date;
           return <li key={a.account_id}><Link href={accountHref(a.account_id)} className="fd-account-row">
-            <div className="fd-account-label"><b>{a.name}</b><small>{[a.institution, a.last4 && `••${a.last4}`].filter(Boolean).join(" · ")}</small><small className={dueDays !== null && dueDays <= 7 ? "fd-warning" : ""}>{a.next_due_date ? `Scheduled due ${formatShort(a.next_due_date)}` : "No due date set"}{a.minimum_payment != null && ` · min. ${money(a.minimum_payment)}`}</small></div>
+            <div className="fd-account-label"><b>{a.name}</b><small>{[a.institution, a.last4 && `••${a.last4}`].filter(Boolean).join(" · ")}</small><small className={!handled && dueDays !== null && dueDays <= 7 ? "fd-warning" : ""}>{a.next_due_date ? `Scheduled due ${formatShort(a.next_due_date)}${handled ? " · handled" : ""}` : "No due date set"}{a.minimum_payment != null && ` · min. ${money(a.minimum_payment)}`}</small>{c.funding_account_id && <small>Pays from {bank.find(b=>b.account_id===c.funding_account_id)?.name ?? "unknown account"}</small>}</div>
             <div className="fd-account-value"><b>{a.balance_date ? money(a.balance) : "—"}</b><small>{a.balance_date ? `Owed · ${formatShort(a.balance_date)}` : "No balance recorded"}</small>{a.statement_balance != null && <small>Statement {money(a.statement_balance)}</small>}{a.credit_limit != null && a.balance_date && <small>Unused limit {money(Math.max(0, a.credit_limit - a.balance))}</small>}</div>
           </Link></li>;
         })}</ul>}
@@ -143,10 +203,14 @@ function Portfolio({ summary }: {summary: Overview["investments"]}) {
 
 export function FlightDeck({ data, range, onRange }: { data: Overview; range: Range; onRange: (range: Range) => void }) {
   const { data: recent, error: recentError } = useApi<Awaited<ReturnType<typeof listTransactions>>>("/transactions?limit=5");
+  const {data: watch} = useApi<BankAlerts>("/bank-alerts", {refreshInterval: 60_000});
+  const urgent = watch?.alerts.filter(a=>a.severity==="urgent").length ?? 0;
+  const warnings = watch?.alerts.filter(a=>a.severity==="warning").length ?? 0;
   const [open, setOpen] = useState<string | null>(null);
   const [transactionView, setTransactionView] = useState<"recent" | "review">("recent");
   return <div className="flight-deck">
     <div className="fd-topline"><span>TIDEWATER <i /> FLIGHT DECK</span><span>{formatFull(data.as_of)} · USD</span></div>
+    {(urgent > 0 || warnings > 0) && <a href="#payment-watch" className="fd-watch-strip"><span className={urgent ? "fd-negative" : "fd-warning"}>Payment watch</span><span>{[urgent && `${urgent} projected shortfall${urgent===1?"":"s"}`,warnings && `${warnings} warning${warnings===1?"":"s"}`].filter(Boolean).join(" · ")}</span><span aria-hidden>↓</span></a>}
     <div className="fd-grid">
       <NetWorth data={data.net_worth} range={range} onRange={onRange}/>
       <CashFlow data={data.cash_flow} date={data.as_of}/>
