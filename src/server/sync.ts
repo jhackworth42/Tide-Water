@@ -2,7 +2,7 @@ import { PROFILE_FIELDS, saveProfile, setBalance } from "./accounts";
 import { guesser } from "./autocat";
 import { createCategory, listCategories } from "./categories";
 import { insertRows, sql, withTx, type Query } from "./db";
-import { linkRecurring } from "./recurring";
+import { linkRecurring, syncDetected } from "./recurring";
 import { listRules, ruleEngine } from "./rules";
 import { getToday, newId, stableHash } from "./settings";
 
@@ -356,7 +356,7 @@ export async function syncBatch(batch: SyncBatch, hooks: SyncHooks = {}) {
   const run_id = batch.run_id ?? newRunId();
   const started_at = nowUtc();
   try {
-    return await withTx(async (q) => {
+    const saved = await withTx(async (q) => {
       const results: Record<string, SyncCounts & { unknown_categories?: string[] }> = {};
       await hooks.before?.(q);
       if (batch.accounts) results.accounts = await syncAccounts(q, batch.accounts, source, batch.update);
@@ -382,6 +382,8 @@ export async function syncBatch(batch: SyncBatch, hooks: SyncHooks = {}) {
       );
       return { run_id, status: "success" as const, ...totals, results };
     });
+    if (batch.transactions) await syncDetected();
+    return saved;
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown error";
     await logRun({ run_id, started_at, source, read: 0, inserted: 0, status: "error", notes: reason.slice(0, 500) }).catch(() => undefined);

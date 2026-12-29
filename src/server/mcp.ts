@@ -12,7 +12,7 @@ import { badRequest } from "./errors";
 import { getHoldings, getPortfolio, listTrades } from "./investments";
 import { COMPARE, getCounterfactual, getPerformance, getSecurity, listLots, listSecurities, PERIODS } from "./securities";
 import { getNetWorth } from "./networth";
-import { getRecurring, upcomingFrom } from "./recurring";
+import { detectAndSave, listRecurrings, patchRecurring, upcomingFrom } from "./recurring";
 import { applyRules, createRule } from "./rules";
 import { ensureSeeded } from "./seed";
 import { getToday } from "./settings";
@@ -86,9 +86,9 @@ tool({ name: "get_spending_breakdown", title: "Spending breakdown",
   } });
 tool({ name: "list_recurring", title: "Recurring",
   description: "Recurring bills, subscriptions and income, monthly and yearly totals, and what is due soon.",
-  input: z.object({ upcoming_days: z.number().int().min(1).max(366).optional() }),
+  input: z.object({ upcoming_days: z.number().int().min(1).max(366).optional(), status: z.enum(["active", "stopped", "all"]).optional() }),
   run: async (a) => {
-    const r = await getRecurring();
+    const r = await listRecurrings(a.status ?? "active");
     return { ...r, upcoming: upcomingFrom(r.items, a.upcoming_days ?? 30) };
   } });
 tool({ name: "list_card_credits", title: "Card credits",
@@ -167,6 +167,14 @@ tool({ name: "sync_wallets", title: "Sync wallets", write: true, open: true,
   description: "Refresh one wallet, or every enabled wallet when wallet_id is left out. Safe to repeat. Check last_sync_status and last_sync_error: a chain that fails keeps its last known balance.",
   input: z.object({ wallet_id: s.id.optional() }),
   run: ({ wallet_id }) => (wallet_id ? syncWallet(wallet_id) : syncWallets()) });
+tool({ name: "update_recurring", title: "Update recurring", write: true,
+  description: "Track, ignore, or rename a recurring series.",
+  input: z.object({ recurring_id: z.string(), action: z.enum(["track", "ignore"]).optional(), name: z.string().min(1).max(100).optional() }),
+  run: ({ recurring_id, ...body }) => patchRecurring(recurring_id, body) });
+tool({ name: "detect_recurring", title: "Detect recurring", write: true,
+  description: "Rerun deterministic recurring detection and save the series.",
+  input: z.object({}),
+  run: () => detectAndSave() });
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 

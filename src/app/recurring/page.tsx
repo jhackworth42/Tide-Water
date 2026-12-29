@@ -27,15 +27,15 @@ export default function RecurringPage() {
     due: { recurring_id: string; name: string; amount: number; date: string }[];
     price_changes: { recurring_id: string; name: string; previous: number | null; current: number | null; change: number }[];
   }>("/recurring/month");
-  const [show, setShow] = useStored<"active" | "all">("recurring-shown", "active");
+  const [show, setShow] = useStored<"active" | "stopped" | "all">("recurring-shown", "active");
   const [draft, setDraft] = useState<Draft | null>(null);
   if (!data) return <Loading error={error} retry={() => mutate()} />;
   const t = data.totals;
-  const items = data.items.filter((i) => show === "all" || i.status === "active");
+  const items = data.items.filter((i) => i.state !== "ignored" && (show === "all" || i.state === show));
   return (
     <>
       <PageHead title="Recurring">
-        <Segmented label="Shown" value={show} onChange={setShow} options={[{ value: "active", label: "Active" }, { value: "all", label: "All" }]} />
+        <Segmented label="Shown" value={show} onChange={setShow} options={[{ value: "active", label: "Active" }, { value: "stopped", label: "Stopped" }, { value: "all", label: "All" }]} />
         <Button tone="accent" onClick={() => setDraft({})}><Plus className="size-4" /> Add</Button>
       </PageHead>
       <Card>
@@ -81,7 +81,7 @@ export default function RecurringPage() {
       )}
       <div className="mt-4 grid items-start gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-3">
-          {items.length === 0 && <Card><Empty title="Nothing here yet" action={<Button onClick={() => setDraft({})}>Add a bill</Button>}>Track rent, utilities, subscriptions and paychecks to see what&apos;s coming.</Empty></Card>}
+          {items.length === 0 && <Card><Empty title="Nothing here yet" action={<Button onClick={() => setDraft({})}>Add a bill</Button>}>No {show === "all" ? "" : show} recurring series in this view.</Empty></Card>}
           {TYPES.map(([type, label]) => {
             const list = items.filter((i) => i.item_type === type);
             if (list.length === 0) return null;
@@ -89,7 +89,7 @@ export default function RecurringPage() {
               <Card key={type}>
                 <CardHead title={label} action={<span className="text-sm text-muted">{money0(list.filter((i) => i.status === "active").reduce((s, i) => s + i.monthly_amount, 0))} a month</span>} />
                 <ul className="-mb-2">
-                  {list.map((i) => <Item key={i.recurring_id} item={i} onEdit={() => setDraft(i)} />)}
+                  {list.map((i) => <Item key={i.recurring_id} item={i} onEdit={() => setDraft(i)} onChange={() => void mutate()} />)}
                 </ul>
               </Card>
             );
@@ -125,7 +125,7 @@ function MonthList({ title, items }: { title: string; items: { recurring_id: str
   );
 }
 
-function Item({ item: i, onEdit }: { item: RecurringItem; onEdit: () => void }) {
+function Item({ item: i, onEdit, onChange }: { item: RecurringItem; onEdit: () => void; onChange: () => void }) {
   const changed = i.last_paid_amount !== null && i.previous_amount !== null && i.item_type === "subscription" && i.last_paid_amount > i.previous_amount;
   return (
     <li className="border-t">
@@ -134,16 +134,28 @@ function Item({ item: i, onEdit }: { item: RecurringItem; onEdit: () => void }) 
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2 text-sm font-medium">
             <span className="truncate">{i.name}</span>
-            {i.status !== "active" && <Badge>{i.status === "paused" ? "Paused" : "Canceled"}</Badge>}
-            {changed && <Badge tone="warn">Up from {money(i.previous_amount)}</Badge>}
+            {i.state === "stopped" && <Badge>Stopped</Badge>}
+            {i.is_new && <Badge tone="accent">New</Badge>}
+            {(changed || i.price_changed) && <Badge tone="warn">{money(i.previous_amount)} → {money(i.last_paid_amount)}</Badge>}
           </span>
-          <span className="block truncate text-[13px] text-muted">{[i.status === "active" ? `Next ${formatShort(i.next_due_date)}` : null, i.account_name].filter(Boolean).join(", ")}</span>
+          <span className="block truncate text-[13px] text-muted">
+            {[
+              i.last_paid_date ? `Last ${formatShort(i.last_paid_date)} · ${money(i.last_paid_amount ?? i.amount)}` : null,
+              i.state === "active" ? `Next ${formatShort(i.next_due_date)} · ${money(i.amount)}` : null,
+              i.times_seen ? `${i.times_seen} times` : null,
+              i.account_name,
+            ].filter(Boolean).join(" · ")}
+          </span>
         </span>
         <span className="text-right text-sm">
           <span className={cn("block font-medium", i.item_type === "income" && "text-good")}>{i.item_type === "income" && "+"}{money(i.amount)}</span>
           <span className="block text-[13px] text-muted">{CADENCE[i.cadence]}{i.cadence !== "annual" && `, ${money0(i.annual_amount)}/yr`}</span>
         </span>
       </button>
+      <div className="flex justify-end gap-2 pb-2">
+        <Button size="sm" onClick={() => void send("PATCH", `/recurrings/${i.recurring_id}`, { action: "track" }, "Tracking").then(onChange)}>Track</Button>
+        <Button size="sm" onClick={() => void send("PATCH", `/recurrings/${i.recurring_id}`, { action: "ignore" }, "Ignored").then(onChange)}>Ignore</Button>
+      </div>
     </li>
   );
 }

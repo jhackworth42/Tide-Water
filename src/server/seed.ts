@@ -2,7 +2,7 @@ import { addDays, addMonths, dayOfMonth, daysInMonth, diffDays, monthEnd, monthS
 import { deleteAccounts, saveProfile } from "./accounts";
 import { insertRows, sql, withTx, type Query } from "./db";
 import { badRequest } from "./errors";
-import { linkRecurring } from "./recurring";
+import { linkRecurring, syncDetected } from "./recurring";
 import { getSetting, getToday, round2, setSetting, stableHash } from "./settings";
 import { LEDGER, nowUtc } from "./sync";
 
@@ -473,13 +473,18 @@ const flag = globalThis as unknown as { sampleReady?: Promise<void> };
 export function ensureSeeded(): Promise<void> {
   flag.sampleReady ??= (async () => {
     if (await getSetting("sample_state")) return;
+    let seeded = false;
     await withTx(async (q) => {
       await q(LOCK);
       if (await getSetting("sample_state", q)) return;
       const [{ n }] = await q<{ n: number }>("select count(*) as n from accounts");
       if (n > 0) await setSetting("sample_state", "cleared", q);
-      else await insertSample(q);
+      else {
+        await insertSample(q);
+        seeded = true;
+      }
     });
+    if (seeded) await syncDetected();
   })().catch((e: unknown) => {
     flag.sampleReady = undefined;
     throw e;

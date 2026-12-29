@@ -194,6 +194,16 @@ route({ method: "DELETE", path: "/budgets/{category_id}", tag: "Budgets", summar
 
 route({ method: "GET", path: "/recurring", tag: "Recurring", summary: "Recurring bills, subscriptions and income with totals",
   handler: () => recurring.getRecurring() });
+route({ method: "GET", path: "/recurrings", tag: "Recurring", summary: "Detected recurring series",
+  description: "Active, stopped, or all series. status defaults to active. Existing /recurring stays available.",
+  query: z.object({ status: z.enum(["active", "stopped", "all"]).optional() }),
+  handler: ({ query }) => recurring.listRecurrings(query.status ?? "active") });
+route({ method: "POST", path: "/recurrings/detect", tag: "Recurring", summary: "Rerun recurring detection and save the series",
+  description: "Deterministic merchant, amount, and cadence rules. The Recurring page reads the saved rows.",
+  handler: () => recurring.detectAndSave() });
+route({ method: "PATCH", path: "/recurrings/{recurring_id}", tag: "Recurring", summary: "Track, ignore, or rename a recurring series",
+  body: z.object({ action: z.enum(["track", "ignore"]).optional(), name: z.string().min(1).max(100).optional() }),
+  handler: ({ params, body }) => recurring.patchRecurring(params.recurring_id, body) });
 route({ method: "GET", path: "/recurring/upcoming", tag: "Recurring", summary: "Due dates in the coming days",
   query: z.object({ days: s.int(1, 366).optional() }),
   handler: async ({ query }) => ({ items: recurring.upcomingFrom(await recurring.listRecurring("active"), query.days ?? 30) }) });

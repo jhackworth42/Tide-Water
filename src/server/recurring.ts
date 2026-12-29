@@ -1,8 +1,8 @@
 import { addDays, addMonths, dayOfMonth, diffDays } from "@/lib/dates";
-import { groupBy } from "@/lib/group";
 import { sql, type Query } from "./db";
 import { badRequest, notFound } from "./errors";
 import { getToday, newId, round2 } from "./settings";
+import { detectSeries, seriesState, type CountedTxn, type DetectedSeries } from "./recurring-detect";
 
 export const CADENCES = ["weekly", "biweekly", "monthly", "quarterly", "semiannual", "annual"] as const;
 export type Cadence = (typeof CADENCES)[number];
@@ -29,6 +29,14 @@ export type RecurringItem = {
   monthly_amount: number;
   annual_amount: number;
   days_until_due: number;
+  series_key: string | null;
+  ignored: boolean;
+  detected: boolean;
+  times_seen: number | null;
+  first_seen: string | null;
+  state: "active" | "stopped" | "ignored";
+  price_changed: boolean;
+  is_new: boolean;
 };
 export type RecurringInput = Partial<
   Pick<RecurringItem, "name" | "item_type" | "merchant_match" | "category_id" | "account_id" | "amount" | "cadence"
@@ -59,14 +67,15 @@ const FIELDS = [
   "status", "notes",
 ] as const;
 
-type Row = Omit<RecurringItem, "monthly_amount" | "annual_amount" | "days_until_due">;
+type Row = Omit<RecurringItem, "monthly_amount" | "annual_amount" | "days_until_due" | "state" | "price_changed" | "is_new">;
 
 export async function listRecurring(status?: RecurringItem["status"]): Promise<RecurringItem[]> {
   const today = await getToday();
   const rows = await sql<Row>(
     `select r.recurring_id, r.name, r.item_type, r.merchant_match, r.category_id, c.name as category_name, c.icon,
        c.color, r.account_id, coalesce(p.nickname, a.account_name) as account_name, r.amount, r.cadence,
-       r.next_due_date, r.status, r.notes, paid.txn_date as last_paid_date, abs(paid.amount) as last_paid_amount,
+       r.next_due_date, r.status, r.notes, r.series_key, r.ignored, r.detected, r.times_seen, r.first_seen,
+       paid.txn_date as last_paid_date, abs(paid.amount) as last_paid_amount,
        (select abs(t.amount) from transactions t where t.recurring_id = r.recurring_id
           and abs(t.amount) <> abs(paid.amount) order by t.txn_date desc limit 1) as previous_amount
      from recurring_items r
@@ -83,12 +92,19 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
       let next = nextDue(r.next_due_date, r.cadence, today);
       // A payment that already posted for this date (or a few days early) settles it.
       if (r.last_paid_date && diffDays(r.last_paid_date, next) <= 3) next = nextDue(r.next_due_date, r.cadence, addDays(next, 1));
+      const missed = r.last_paid_date ? seriesState(r.last_paid_date, r.cadence, today) === "stopped" : false;
+      const state: RecurringItem["state"] = r.ignored || r.status === "canceled" ? "ignored" : r.status === "paused" || missed ? "stopped" : "active";
       return {
         ...r,
+        ignored: Boolean(r.ignored),
+        detected: Boolean(r.detected),
         next_due_date: next,
         days_until_due: diffDays(today, next),
         monthly_amount: round2((r.amount * PER_YEAR[r.cadence]) / 12),
         annual_amount: round2(r.amount * PER_YEAR[r.cadence]),
+        state,
+        price_changed: r.last_paid_amount != null && r.previous_amount != null && Math.abs(r.last_paid_amount - r.previous_amount) >= 0.5,
+        is_new: Boolean(r.first_seen && diffDays(r.first_seen, today) <= 60),
       };
     })
     .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date) || b.amount - a.amount);
@@ -96,7 +112,7 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
 
 export async function getRecurring() {
   const items = await listRecurring();
-  const active = items.filter((i) => i.status === "active");
+  const active = items.filter((i) => i.state === "active");
   const total = (types: RecurringItem["item_type"][], f: (i: RecurringItem) => number) =>
     round2(active.filter((i) => types.includes(i.item_type)).reduce((s, i) => s + f(i), 0));
   return {
@@ -120,7 +136,7 @@ export type Upcoming = { date: string; recurring_id: string; name: string; item_
 export function upcomingFrom(items: RecurringItem[], days: number): Upcoming[] {
   const out: Upcoming[] = [];
   for (const i of items) {
-    if (i.status !== "active") continue;
+    if (i.status !== "active" || i.state === "stopped" || i.state === "ignored") continue;
     const end = addDays(i.next_due_date, days - i.days_until_due);
     const day = dayOfMonth(i.next_due_date);
     for (let n = 0, d = i.next_due_date; d <= end; d = step(i.next_due_date, i.cadence, ++n, day)) {
@@ -214,36 +230,118 @@ export type RecurringSuggestion = {
   category_id: string | null; item_type: RecurringItem["item_type"]; occurrences: number;
 };
 
-const GAPS: [Cadence, number, number][] = [
-  ["weekly", 6, 8], ["biweekly", 13, 16], ["monthly", 26, 35], ["quarterly", 85, 97], ["annual", 355, 375],
-];
-
-/** Untracked merchants that charge a steady amount at a steady interval. */
-export async function detectRecurring(): Promise<RecurringSuggestion[]> {
-  const today = await getToday();
-  const rows = await sql<{ merchant: string; account_id: string; txn_date: string; amount: number; category_id: string | null; kind: string | null }>(
-    `select t.merchant, t.account_id, t.txn_date, t.amount, t.category_id, c.kind from transactions t
+async function countedRows(): Promise<CountedTxn[]> {
+  return sql<CountedTxn>(
+    `select t.transaction_id, t.account_id, coalesce(p.nickname, a.account_name) as account_name, t.txn_date, t.merchant,
+       t.amount, t.status, t.excluded, coalesce(p.include_in_net_worth, true) as include_in_net_worth,
+       t.category_id, c.name as category_name, c.kind as category_kind
+     from transactions t
+     left join accounts a on a.account_id = t.account_id
+     left join account_profiles p on p.account_id = t.account_id
      left join categories c on c.category_id = t.category_id
-     where t.recurring_id is null and t.txn_date >= $1 and coalesce(c.kind, 'expense') <> 'transfer'
      order by t.txn_date`,
-    [addDays(today, -400)],
   );
-  const out: RecurringSuggestion[] = [];
-  for (const list of groupBy(rows, (r) => `${r.merchant}|${r.account_id}|${r.amount > 0}`).values()) {
-    if (list.length < 3) continue;
-    const gaps = list.slice(1).map((r, i) => diffDays(list[i].txn_date, r.txn_date));
-    const cadence = GAPS.find(([, lo, hi]) => gaps.every((g) => g >= lo && g <= hi))?.[0];
-    if (!cadence) continue;
-    const last = list[list.length - 1];
-    const sizes = list.map((r) => Math.abs(r.amount));
-    const mean = sizes.reduce((a, b) => a + b, 0) / sizes.length;
-    if (sizes.some((s) => Math.abs(s - mean) > mean * 0.2)) continue;
-    const next = step(last.txn_date, cadence, 1, dayOfMonth(last.txn_date));
-    if (diffDays(next, today) > 14) continue;
-    out.push({
-      name: last.merchant, amount: Math.abs(last.amount), cadence, next_due_date: next, account_id: last.account_id,
-      category_id: last.category_id, item_type: last.amount > 0 ? "income" : "subscription", occurrences: list.length,
-    });
-  }
-  return out.sort((a, b) => b.amount - a.amount);
 }
+
+let syncing: Promise<void> | null = null;
+
+/** Save detected series as tracked items, unless Jack ignored that series. */
+export async function syncDetected() {
+  if (syncing) return syncing;
+  syncing = syncDetectedNow().finally(() => { syncing = null; });
+  return syncing;
+}
+
+async function syncDetectedNow() {
+  const today = await getToday();
+  const series = detectSeries(await countedRows(), today);
+  const existing = await sql<{ recurring_id: string; series_key: string | null; merchant_match: string | null; name: string; ignored: boolean; status: string }>(
+    "select recurring_id, series_key, merchant_match, name, ignored, status from recurring_items",
+  );
+  const keep = new Set(series.map((s) => s.series_key));
+  const stale = existing.filter((r) => r.series_key && !keep.has(r.series_key));
+  for (const row of stale) {
+    await sql("update transactions set recurring_id = null where recurring_id = $1", [row.recurring_id]);
+    await sql("delete from recurring_items where recurring_id = $1 and detected and series_key = $2", [row.recurring_id, row.series_key]);
+  }
+  for (const item of series) {
+    const hit = existing.find((r) => r.series_key === item.series_key)
+      ?? existing.find((r) => {
+        const match = (r.merchant_match || r.name).toLowerCase();
+        return match.length >= 3 && item.merchant_match.includes(match);
+      });
+    if (hit?.ignored || hit?.status === "canceled") continue;
+    const id = hit?.recurring_id ?? newId("rec");
+    if (hit) {
+      await sql(
+        `update recurring_items set amount = $2, cadence = $3, next_due_date = $4, times_seen = $5, first_seen = $6,
+           series_key = coalesce(series_key, $7), account_id = coalesce(account_id, $8), detected = true
+         where recurring_id = $1 and not ignored`,
+        [id, item.amount, item.cadence, item.next_due_date, item.times_seen, item.first_seen, item.series_key, item.account_id],
+      );
+    } else {
+      await sql(
+        `insert into recurring_items (recurring_id, name, item_type, merchant_match, category_id, account_id, amount, cadence,
+           next_due_date, status, series_key, detected, times_seen, first_seen)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active',$10,true,$11,$12)
+         on conflict (recurring_id) do nothing`,
+        [id, item.name, item.item_type, item.merchant_match, item.category_id, item.account_id, item.amount, item.cadence,
+          item.next_due_date, item.series_key, item.times_seen, item.first_seen],
+      );
+      existing.push({ recurring_id: id, series_key: item.series_key, merchant_match: item.merchant_match, name: item.name, ignored: false, status: "active" });
+    }
+    if (item.transaction_ids.length) {
+      await sql(
+        "update transactions set recurring_id = $1 where transaction_id = any($2::varchar[]) and recurring_id is null",
+        [id, item.transaction_ids],
+      );
+    }
+  }
+}
+
+export async function listRecurrings(status: "active" | "stopped" | "all" = "active") {
+  const items = (await listRecurring()).filter((i) => i.state !== "ignored");
+  const shown = status === "all" ? items : items.filter((i) => i.state === status);
+  const active = items.filter((i) => i.state === "active");
+  const total = (types: RecurringItem["item_type"][], f: (i: RecurringItem) => number) =>
+    round2(active.filter((i) => types.includes(i.item_type)).reduce((s, i) => s + f(i), 0));
+  return {
+    status,
+    items: shown,
+    totals: {
+      monthly: total(["bill", "subscription"], (i) => i.monthly_amount),
+      annual: total(["bill", "subscription"], (i) => i.annual_amount),
+      subscriptions_monthly: total(["subscription"], (i) => i.monthly_amount),
+      income_monthly: total(["income"], (i) => i.monthly_amount),
+      active: active.length,
+      stopped: items.filter((i) => i.state === "stopped").length,
+    },
+    upcoming: upcomingFrom(active, 30),
+  };
+}
+
+export async function patchRecurring(id: string, input: { action?: "track" | "ignore"; name?: string }) {
+  const item = (await listRecurring()).find((r) => r.recurring_id === id);
+  if (!item) throw notFound("Recurring item");
+  if (input.action === "ignore") {
+    await sql("update recurring_items set ignored = true, status = 'canceled' where recurring_id = $1", [id]);
+    await sql("update transactions set recurring_id = null where recurring_id = $1", [id]);
+  } else if (input.action === "track") {
+    await sql("update recurring_items set ignored = false, status = 'active' where recurring_id = $1", [id]);
+  }
+  if (input.name?.trim()) await sql("update recurring_items set name = $2 where recurring_id = $1", [id, input.name.trim()]);
+  return (await listRecurring()).find((r) => r.recurring_id === id);
+}
+
+/** Stored series that were detected and are still waiting, read without rescanning transactions. */
+export async function detectRecurring(): Promise<RecurringSuggestion[]> {
+  return [];
+}
+
+/** Rerun deterministic detection and save the series. */
+export async function detectAndSave() {
+  await syncDetected();
+  return listRecurrings("all");
+}
+
+export type { DetectedSeries };
