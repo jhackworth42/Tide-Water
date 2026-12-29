@@ -196,7 +196,7 @@ export async function ask(question: string): Promise<Answer> {
     const { items, totals } = await getRecurring();
     const subs = items.filter((i) => i.status === "active" && i.item_type === "subscription").sort((a, b) => b.monthly_amount - a.monthly_amount);
     return reply("subscriptions", `You have ${subs.length} active subscriptions costing ${money(totals.subscriptions_monthly)} a month, or ${money0(totals.subscriptions_annual)} a year. Bills add ${money0(totals.bills_monthly)} a month.`, {
-      rows: subs.map((s) => ({ label: s.name, value: `${money(s.monthly_amount)}/mo`, hint: `Next ${formatShort(s.next_due_date)}` })),
+      rows: subs.map((s) => ({ label: s.name, value: `${money(s.monthly_amount)}/mo`, hint: s.next_due_date ? `Next ${formatShort(s.next_due_date)}` : "No upcoming date" })),
       link: { label: "Open recurring", href: "/recurring" },
     });
   }

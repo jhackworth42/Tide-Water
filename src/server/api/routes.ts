@@ -199,7 +199,7 @@ route({ method: "GET", path: "/recurrings", tag: "Recurring", summary: "Detected
   query: z.object({ status: z.enum(["active", "stopped", "all"]).optional() }),
   handler: ({ query }) => recurring.listRecurrings(query.status ?? "active") });
 route({ method: "POST", path: "/recurrings/detect", tag: "Recurring", summary: "Rerun recurring detection and save the series",
-  description: "Deterministic merchant, amount, and cadence rules. The Recurring page reads the saved rows.",
+  description: "Deterministic merchant, amount, and cadence rules over the full transaction history. Safe to call again. The Recurring page reads the saved rows.",
   handler: () => recurring.detectAndSave() });
 route({ method: "PATCH", path: "/recurrings/{recurring_id}", tag: "Recurring", summary: "Track, ignore, or rename a recurring series",
   body: z.object({ action: z.enum(["track", "ignore"]).optional(), name: z.string().min(1).max(100).optional() }),

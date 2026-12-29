@@ -20,8 +20,8 @@ export type RecurringItem = {
   /** Always positive; `item_type` says whether it is money in or out. */
   amount: number;
   cadence: Cadence;
-  next_due_date: string;
-  status: "active" | "paused" | "canceled";
+  next_due_date: string | null;
+  status: "active" | "paused" | "canceled" | "stopped";
   notes: string | null;
   last_paid_date: string | null;
   last_paid_amount: number | null;
@@ -83,23 +83,26 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
      left join accounts a on a.account_id = r.account_id
      left join account_profiles p on p.account_id = r.account_id
      left join lateral (select t.txn_date, t.amount from transactions t
-       where t.recurring_id = r.recurring_id order by t.txn_date desc limit 1) paid on true
-     where $1::text is null or r.status = $1`,
-    [status ?? null],
+       where t.recurring_id = r.recurring_id order by t.txn_date desc limit 1) paid on true`,
   );
   return rows
     .map((r) => {
-      let next = nextDue(r.next_due_date, r.cadence, today);
-      // A payment that already posted for this date (or a few days early) settles it.
-      if (r.last_paid_date && diffDays(r.last_paid_date, next) <= 3) next = nextDue(r.next_due_date, r.cadence, addDays(next, 1));
       const missed = r.last_paid_date ? seriesState(r.last_paid_date, r.cadence, today) === "stopped" : false;
       const state: RecurringItem["state"] = r.ignored || r.status === "canceled" ? "ignored" : r.status === "paused" || missed ? "stopped" : "active";
+      let next: string | null = null;
+      if (state === "active" && r.next_due_date) {
+        next = nextDue(r.next_due_date, r.cadence, today);
+        // A payment that already posted for this date (or a few days early) settles it.
+        if (r.last_paid_date && next && diffDays(r.last_paid_date, next) <= 3) next = nextDue(r.next_due_date, r.cadence, addDays(next, 1));
+      }
+      const derivedStatus: RecurringItem["status"] = state === "stopped" && r.status === "active" ? "stopped" : r.status;
       return {
         ...r,
+        status: derivedStatus,
         ignored: Boolean(r.ignored),
         detected: Boolean(r.detected),
         next_due_date: next,
-        days_until_due: diffDays(today, next),
+        days_until_due: next ? diffDays(today, next) : 0,
         monthly_amount: round2((r.amount * PER_YEAR[r.cadence]) / 12),
         annual_amount: round2(r.amount * PER_YEAR[r.cadence]),
         state,
@@ -107,7 +110,8 @@ export async function listRecurring(status?: RecurringItem["status"]): Promise<R
         is_new: Boolean(r.first_seen && diffDays(r.first_seen, today) <= 60),
       };
     })
-    .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date) || b.amount - a.amount);
+    .filter((r) => !status || r.status === status || (status === "stopped" && r.state === "stopped"))
+    .sort((a, b) => (a.next_due_date ?? "9999-12-31").localeCompare(b.next_due_date ?? "9999-12-31") || b.amount - a.amount);
 }
 
 export async function getRecurring() {
@@ -136,10 +140,10 @@ export type Upcoming = { date: string; recurring_id: string; name: string; item_
 export function upcomingFrom(items: RecurringItem[], days: number): Upcoming[] {
   const out: Upcoming[] = [];
   for (const i of items) {
-    if (i.status !== "active" || i.state === "stopped" || i.state === "ignored") continue;
+    if (i.status !== "active" || i.state !== "active" || !i.next_due_date) continue;
     const end = addDays(i.next_due_date, days - i.days_until_due);
     const day = dayOfMonth(i.next_due_date);
-    for (let n = 0, d = i.next_due_date; d <= end; d = step(i.next_due_date, i.cadence, ++n, day)) {
+    for (let n = 0, d = i.next_due_date; d && d <= end; d = step(i.next_due_date, i.cadence, ++n, day)) {
       out.push({ date: d, recurring_id: i.recurring_id, name: i.name, item_type: i.item_type, amount: i.amount,
         icon: i.icon, color: i.color, account_name: i.account_name });
     }
@@ -161,9 +165,9 @@ export async function getRecurringItem(id: string) {
 export async function recurringMonth() {
   const today = await getToday();
   const start = `${today.slice(0, 7)}-01`;
-  const items = (await listRecurring("active")).filter((i) => i.item_type !== "income");
+  const items = (await listRecurring()).filter((i) => i.state === "active" && i.item_type !== "income");
   const paid = items.filter((i) => i.last_paid_date && i.last_paid_date >= start);
-  const due = items.filter((i) => !paid.includes(i) && i.next_due_date.slice(0, 7) === today.slice(0, 7));
+  const due = items.filter((i) => !paid.includes(i) && i.next_due_date?.slice(0, 7) === today.slice(0, 7));
   const changed = items.filter((i) => i.last_paid_amount != null && i.previous_amount != null && i.last_paid_amount !== i.previous_amount);
   return {
     paid: paid.map((i) => ({ recurring_id: i.recurring_id, name: i.name, amount: i.last_paid_amount, date: i.last_paid_date })),
@@ -231,8 +235,9 @@ export type RecurringSuggestion = {
 };
 
 async function countedRows(): Promise<CountedTxn[]> {
+  // Detection always reads the full ledger. Daily sync may only push the last 45 days.
   return sql<CountedTxn>(
-    `select t.transaction_id, t.account_id, coalesce(p.nickname, a.account_name) as account_name, t.txn_date, t.merchant,
+    `select t.transaction_id, t.account_id, coalesce(p.nickname, a.account_name) as account_name, t.txn_date, t.merchant, t.merchant_raw,
        t.amount, t.status, t.excluded, coalesce(p.include_in_net_worth, true) as include_in_net_worth,
        t.category_id, c.name as category_name, c.kind as category_kind
      from transactions t
@@ -259,26 +264,29 @@ async function syncDetectedNow() {
     "select recurring_id, series_key, merchant_match, name, ignored, status from recurring_items",
   );
   const keep = new Set(series.map((s) => s.series_key));
-  const stale = existing.filter((r) => r.series_key && !keep.has(r.series_key));
-  for (const row of stale) {
-    await sql("update transactions set recurring_id = null where recurring_id = $1", [row.recurring_id]);
-    await sql("delete from recurring_items where recurring_id = $1 and detected and series_key = $2", [row.recurring_id, row.series_key]);
-  }
   for (const item of series) {
     const hit = existing.find((r) => r.series_key === item.series_key)
       ?? existing.find((r) => {
         const match = (r.merchant_match || r.name).toLowerCase();
-        return match.length >= 3 && item.merchant_match.includes(match);
+        return match.length >= 3 && (item.merchant_match.includes(match) || match.includes(item.merchant_match));
       });
-    if (hit?.ignored || hit?.status === "canceled") continue;
+    if (hit?.ignored || hit?.status === "canceled") {
+      if (hit.series_key !== item.series_key) {
+        await sql("update recurring_items set series_key = $2 where recurring_id = $1", [hit.recurring_id, item.series_key]);
+        hit.series_key = item.series_key;
+      }
+      keep.add(item.series_key);
+      continue;
+    }
     const id = hit?.recurring_id ?? newId("rec");
     if (hit) {
       await sql(
         `update recurring_items set amount = $2, cadence = $3, next_due_date = $4, times_seen = $5, first_seen = $6,
-           series_key = coalesce(series_key, $7), account_id = coalesce(account_id, $8), detected = true
+           series_key = $7, account_id = coalesce(account_id, $8), detected = true, item_type = $9
          where recurring_id = $1 and not ignored`,
-        [id, item.amount, item.cadence, item.next_due_date, item.times_seen, item.first_seen, item.series_key, item.account_id],
+        [id, item.amount, item.cadence, item.next_due_date, item.times_seen, item.first_seen, item.series_key, item.account_id, item.item_type],
       );
+      hit.series_key = item.series_key;
     } else {
       await sql(
         `insert into recurring_items (recurring_id, name, item_type, merchant_match, category_id, account_id, amount, cadence,
@@ -296,6 +304,11 @@ async function syncDetectedNow() {
         [id, item.transaction_ids],
       );
     }
+  }
+  const stale = existing.filter((r) => r.series_key && !keep.has(r.series_key) && !r.ignored && r.status !== "canceled");
+  for (const row of stale) {
+    await sql("update transactions set recurring_id = null where recurring_id = $1", [row.recurring_id]);
+    await sql("delete from recurring_items where recurring_id = $1 and detected and series_key = $2", [row.recurring_id, row.series_key]);
   }
 }
 

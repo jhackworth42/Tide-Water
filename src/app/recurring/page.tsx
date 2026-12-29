@@ -141,7 +141,7 @@ function Item({ item: i, onEdit, onChange }: { item: RecurringItem; onEdit: () =
           <span className="block truncate text-[13px] text-muted">
             {[
               i.last_paid_date ? `Last ${formatShort(i.last_paid_date)} · ${money(i.last_paid_amount ?? i.amount)}` : null,
-              i.state === "active" ? `Next ${formatShort(i.next_due_date)} · ${money(i.amount)}` : null,
+              i.state === "active" && i.next_due_date ? `Next ${formatShort(i.next_due_date)} · ${money(i.amount)}` : null,
               i.times_seen ? `${i.times_seen} times` : null,
               i.account_name,
             ].filter(Boolean).join(" · ")}
