@@ -7,6 +7,7 @@ import { authorize } from "./auth";
 import { getBudgetStatus } from "./budgets";
 import { spendingByCategory, topMerchants } from "./cashflow";
 import { listCategories } from "./categories";
+import { getCardBenefits, patchCardBenefit, putCardBenefitCatalog } from "./card-benefits";
 import { getCardCredits } from "./credits";
 import { badRequest } from "./errors";
 import { getHoldings, getPortfolio, listTrades } from "./investments";
@@ -222,6 +223,24 @@ tool({ name: "update_opportunity", title: "Update savings opportunity", write: t
     series_id: z.string().nullable().optional(),
   }),
   run: ({ opportunity_id, ...body }) => patchOpportunity(opportunity_id, body) });
+tool({ name: "put_card_benefit_catalog", title: "Load card benefit catalog", write: true,
+  description: "Replace the stored card benefit catalog. Usage is computed from transactions.",
+  input: z.object({ cards: z.array(z.record(z.string(), z.unknown())) }).passthrough(),
+  run: (body) => putCardBenefitCatalog(body as { cards?: never[] }) });
+tool({ name: "list_card_benefits", title: "Card benefits",
+  description: "Card benefit usage, expiring credits, routing suggestions, and charges with no matching credit.",
+  input: z.object({ year: z.number().int().min(2000).max(2100).optional() }),
+  run: ({ year }) => getCardBenefits(year) });
+tool({ name: "update_card_benefit", title: "Update card benefit", write: true,
+  description: "Mark manual usage, snooze a benefit, or mark it don't care.",
+  input: z.object({
+    benefit_id: z.string(),
+    manual_used: z.number().min(0).nullable().optional(),
+    snoozed_until: s.date.nullable().optional(),
+    dont_care: z.boolean().optional(),
+    note: z.string().max(2000).nullable().optional(),
+  }),
+  run: ({ benefit_id, ...body }) => patchCardBenefit(benefit_id, body) });
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 

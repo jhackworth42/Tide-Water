@@ -5,6 +5,7 @@ import { ask, EXAMPLES } from "../ask";
 import type { Caller } from "../auth";
 import * as budgets from "../budgets";
 import { flowBetween, monthlyCashFlow, spendingByCategory, topMerchants } from "../cashflow";
+import * as cardBenefits from "../card-benefits";
 import * as categories from "../categories";
 import * as credits from "../credits";
 import { badRequest } from "../errors";
@@ -276,6 +277,31 @@ route({ method: "PATCH", path: "/card-credits/{credit_id}", tag: "Card credits",
   body: s.creditPatch, handler: ({ params, body }) => credits.saveCardCredit(params.credit_id, body) });
 route({ method: "DELETE", path: "/card-credits/{credit_id}", tag: "Card credits", summary: "Stop tracking a card credit",
   handler: ({ params }) => credits.deleteCardCredit(params.credit_id) });
+route({ method: "PUT", path: "/card-benefits/catalog", tag: "Card benefits", summary: "Replace the card benefit catalog",
+  description: "Stores cards and benefits. Precomputed usage, misrouted, and expiring fields are ignored.",
+  body: z.object({
+    cards: z.array(z.object({
+      account_id: z.union([z.string(), z.number()]).transform(String),
+      name: z.string().nullable().optional(),
+      mask: z.union([z.string(), z.number()]).nullable().optional().transform((v) => (v == null ? v : String(v))),
+      product: z.string().nullable().optional(),
+      annual_fee: z.union([z.number(), z.string()]).nullable().optional(),
+      benefits: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
+      earn_rates: z.unknown().optional(),
+    }).passthrough()),
+  }).passthrough(),
+  handler: ({ body }) => cardBenefits.putCardBenefitCatalog(body) });
+route({ method: "GET", path: "/card-benefits", tag: "Card benefits", summary: "Card benefit usage for a year",
+  query: z.object({ year: s.int(2000, 2100).optional() }),
+  handler: ({ query }) => cardBenefits.getCardBenefits(query.year) });
+route({ method: "PATCH", path: "/card-benefits/{benefit_id}", tag: "Card benefits", summary: "Mark manual usage, snooze, or don't care",
+  body: z.object({
+    manual_used: z.number().min(0).nullable().optional(),
+    snoozed_until: s.date.nullable().optional(),
+    dont_care: z.boolean().optional(),
+    note: z.string().max(2000).nullable().optional(),
+  }),
+  handler: ({ params, body }) => cardBenefits.patchCardBenefit(params.benefit_id, body) });
 
 /* ---- investments ---- */
 
