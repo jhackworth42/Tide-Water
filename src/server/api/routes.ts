@@ -357,6 +357,20 @@ route({ method: "POST", path: "/import/cointracker", tag: "Investments", summary
   description: "Multipart field file. Optional wallet_prefix, default Coinbase,Kraken. Rebuilds open lots and holdings. Safe to re-run.",
   form: true,
   handler: ({ body }) => import("../cointracker").then((m) => m.importCointracker(body as { csv: string; wallet_prefix: string })) });
+route({ method: "POST", path: "/import/holdings-snapshot", tag: "Investments", summary: "Set exact holdings from a broker snapshot",
+  description: "Official quantities and cost basis win. CoinTracker lots keep their dates and are scaled to these totals. account_id may be kraken.",
+  body: z.object({
+    account_id: s.id,
+    as_of: s.date,
+    source: z.string().min(1).max(80),
+    positions: z.array(z.object({
+      asset: z.string().min(1).max(40),
+      quantity: z.number(),
+      cost_basis: z.number(),
+      average_entry_price: z.number().optional(),
+    })).min(1).max(500),
+  }),
+  handler: ({ body }) => import("../cointracker").then((m) => m.applyHoldingsSnapshot(body)) });
 route({ method: "POST", path: "/investments/lots/import", tag: "Investments", summary: "Import Fidelity lot exports or Robinhood activity",
   body: z.object({ csv: z.string().min(1).max(2_000_000), account_id: s.id, filename: z.string().max(200).optional() }),
   handler: ({ body }) => import("../lot-import").then((m) => m.importLotCsv(body)) });

@@ -233,7 +233,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
     const imported = await importedLots(position.account_id, asset);
     const importedQty = imported.reduce((sum, lot) => sum + lot.quantity, 0);
     const held = position.quantity ?? 0;
-    const useImport = imported.length > 0 && held > 0 && Math.abs(importedQty - held) / held < 0.02;
+    const useImport = imported.length > 0 && held > 0 && Math.abs(importedQty - held) / Math.max(held, importedQty) < 0.05;
     const mine = useImport
       ? imported.map((lot, index) => ({ id: `${position.account_id}|${asset}|import|${index}`, account_id: position.account_id, asset, acquired: lot.acquired ?? asOf, quantity: lot.quantity, cost: lot.cost ?? 0 }))
       : reconstructed.filter((lot) => lot.account_id === position.account_id && lot.asset === asset);

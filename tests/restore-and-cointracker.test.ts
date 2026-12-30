@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { openCointrackerLots, parseCointracker } from "@/server/cointracker";
+import { openCointrackerLots, parseCointracker, scaleLotsToSnapshot } from "@/server/cointracker";
 import { sql } from "@/server/db";
 import { dropsKnownBalance } from "@/server/wallets";
 import { call, TOKEN } from "./helpers";
@@ -88,4 +88,55 @@ test("CoinTracker import is idempotent and writes Coinbase holdings", async () =
   expect(holdings.find((row) => row.asset === "BTC")?.quantity).toBeCloseTo(0.01, 6);
   const [{ n }] = await sql<{ n: number }>("select count(*)::int as n from imported_lots where account_id = '03da0721-6ac6-471f-b6ba-68674ae18ad2' and source = 'cointracker'");
   expect(n).toBe(1);
+});
+
+test("a later partial CoinTracker export adds to the stored transactions", async () => {
+  const upload = async (file: string) => {
+    const form = new FormData();
+    form.set("file", new File([file], "cointracker.csv", { type: "text/csv" }));
+    const res = await handleApi(new Request("http://localhost/api/v1/import/cointracker", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}` },
+      body: form,
+    }));
+    return res.status;
+  };
+  expect(await upload(csv([
+    "01/02/2026 10:00:00,BUY,buy-btc,0.01,BTC,500,Coinbase BTC Wallet,,,,500,USD,500,Coinbase USD Wallet,,,,,,,",
+  ]))).toBe(200);
+  expect(await upload(csv([
+    "02/02/2026 10:00:00,BUY,buy-eth,2,ETH,3400,Coinbase ETH Wallet,,,,3400,USD,3400,Coinbase USD Wallet,,,,,,,",
+  ]))).toBe(200);
+  const holdings = (await call("GET", "/holdings?account_id=03da0721-6ac6-471f-b6ba-68674ae18ad2")).body.items as { asset: string; quantity: number }[];
+  expect(holdings.find((row) => row.asset === "BTC")?.quantity).toBeCloseTo(0.01, 6);
+  expect(holdings.find((row) => row.asset === "ETH")?.quantity).toBeCloseTo(2, 6);
+});
+
+test("a holdings snapshot wins over a later CoinTracker import", async () => {
+  const snap = await call("POST", "/import/holdings-snapshot", {
+    account_id: "03da0721-6ac6-471f-b6ba-68674ae18ad2",
+    as_of: "2026-12-30",
+    source: "coinbase",
+    positions: [{ asset: "ETH", quantity: 2, cost_basis: 3400 }],
+  });
+  expect(snap.status).toBe(200);
+  const form = new FormData();
+  form.set("file", new File([csv([
+    "03/02/2026 10:00:00,BUY,buy-eth-2,5,ETH,1000,Coinbase ETH Wallet,,,,1000,USD,1000,Coinbase USD Wallet,,,,,,,",
+  ])], "cointracker.csv", { type: "text/csv" }));
+  const again = await handleApi(new Request("http://localhost/api/v1/import/cointracker", {
+    method: "POST",
+    headers: { authorization: `Bearer ${TOKEN}` },
+    body: form,
+  }));
+  expect(again.status).toBe(200);
+  const holdings = (await call("GET", "/holdings?account_id=03da0721-6ac6-471f-b6ba-68674ae18ad2")).body.items as { asset: string; quantity: number; cost_basis: number }[];
+  expect(holdings.find((row) => row.asset === "ETH")?.quantity).toBeCloseTo(2, 6);
+  expect(holdings.find((row) => row.asset === "ETH")?.cost_basis).toBeCloseTo(3400, 2);
+});
+
+test("snapshot scaling keeps lot dates and adds a residual for the rest", () => {
+  const scaled = scaleLotsToSnapshot([{ acquired: "2026-01-02", quantity: 1, cost: 100 }], 2, 250);
+  expect(scaled[0]).toMatchObject({ acquired: "2026-01-02", quantity: 1 });
+  expect(scaled[1]).toMatchObject({ quantity: 1, cost: 150, residual: true });
 });

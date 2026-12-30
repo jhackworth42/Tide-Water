@@ -2,6 +2,8 @@ import { addDays } from "@/lib/dates";
 import { listAccounts, setBalance } from "./accounts";
 import { sql } from "./db";
 import { badRequest } from "./errors";
+import { hyperliquidUsdPrice } from "./chain/hyperliquid";
+import { fetchJson } from "./chain/http";
 import { closeOn, historicalCloses, mapPool } from "./prices";
 import { getToday, round2 } from "./settings";
 
@@ -169,9 +171,67 @@ async function krakenAccountId() {
   return "kraken";
 }
 
+async function coinPrice(asset: string, today: string) {
+  if (asset === "HYPE") {
+    try {
+      const live = await hyperliquidUsdPrice("HYPE");
+      if (live && live > 0) return live;
+    } catch { /* CoinGecko is the fallback. */ }
+    try {
+      const coins = await fetchJson<Record<string, { usd?: number }>>("https://api.coingecko.com/api/v3/simple/price?ids=hyperliquid&vs_currencies=usd");
+      if (coins.hyperliquid?.usd && coins.hyperliquid.usd > 0) return coins.hyperliquid.usd;
+    } catch { /* Leave HYPE unpriced rather than writing $0. */ }
+    return null;
+  }
+  const { closes, cash } = await historicalCloses(asset, addDays(today, -7), today, { crypto: true });
+  const close = cash ? 1 : closeOn(closes, today)?.close;
+  return close && close > 0 ? close : null;
+}
+
+/** Keep lot dates. Scale quantities down to the snapshot, or add a residual lot for the rest. */
+export function scaleLotsToSnapshot(
+  lots: { acquired: string | null; quantity: number; cost: number | null }[],
+  quantity: number,
+  costBasis: number,
+) {
+  const held = lots.reduce((sum, lot) => sum + lot.quantity, 0);
+  if (!(held > 0)) return [{ acquired: null, quantity, cost: costBasis, residual: true }];
+  if (held > quantity + 1e-8) {
+    const scale = quantity / held;
+    return lots.map((lot) => ({ ...lot, quantity: lot.quantity * scale, cost: lot.cost == null ? null : lot.cost * scale, residual: false }));
+  }
+  const kept = lots.map((lot) => ({ ...lot, residual: false }));
+  const rest = quantity - held;
+  if (rest > 1e-8) {
+    const known = lots.reduce((sum, lot) => sum + (lot.cost ?? 0), 0);
+    kept.push({ acquired: null, quantity: rest, cost: costBasis - known, residual: true });
+  }
+  return kept;
+}
+
+async function storedRows() {
+  const rows = await sql<{ transaction_id: string; row: Row | null; wallet_prefix: string | null }>(
+    "select transaction_id, row, wallet_prefix from cointracker_imports where row is not null",
+  );
+  return rows;
+}
+
 export async function importCointracker(input: { csv: string; wallet_prefix?: string }) {
-  const rows = parseCointracker(input.csv);
-  const lots = openCointrackerLots(rows, input.wallet_prefix ?? "Coinbase,Kraken");
+  const incoming = parseCointracker(input.csv);
+  const prefix = input.wallet_prefix ?? "Coinbase,Kraken";
+  for (const row of incoming) {
+    const id = row["Transaction ID"]?.trim();
+    if (!id) continue;
+    await sql(
+      `insert into cointracker_imports (transaction_id, row, wallet_prefix) values ($1, $2::jsonb, $3)
+       on conflict (transaction_id) do update set row = excluded.row, wallet_prefix = excluded.wallet_prefix, imported_at = now()`,
+      [id, JSON.stringify(row), prefix],
+    );
+  }
+  const saved = await storedRows();
+  const rows = saved.map((item) => item.row!).filter(Boolean);
+  const prefixes = [...new Set(saved.map((item) => item.wallet_prefix).filter((value): value is string => Boolean(value)))];
+  const lots = openCointrackerLots(rows, prefixes.join(",") || prefix);
   const today = await getToday();
   const krakenId = lots.some((lot) => venue(lot.wallet) === "kraken") ? await krakenAccountId() : null;
   const accounts = { coinbase: COINBASE_ID, kraken: krakenId };
@@ -189,8 +249,7 @@ export async function importCointracker(input: { csv: string; wallet_prefix?: st
 
   const prices = new Map<string, number>();
   await mapPool([...new Set([...held.values()].map((row) => row.asset))], 4, async (asset) => {
-    const { closes, cash } = await historicalCloses(asset, addDays(today, -7), today, { crypto: true });
-    const close = cash ? 1 : closeOn(closes, today)?.close;
+    const close = await coinPrice(asset, today);
     if (close && close > 0) prices.set(asset, close);
   });
 
@@ -236,17 +295,89 @@ export async function importCointracker(input: { csv: string; wallet_prefix?: st
     } else if (accountId === krakenId) {
       await setBalance(sql, accountId, today, holdingsValue, "cointracker");
     }
-  }
-
-  for (const row of rows) {
-    const id = row["Transaction ID"]?.trim();
-    if (id) await sql("insert into cointracker_imports (transaction_id) values ($1) on conflict do nothing", [id]);
+    const [override] = await sql<{ as_of: string; source: string; positions: SnapshotPosition[] }>(
+      "select as_of::text as as_of, source, positions from holdings_overrides where account_id = $1",
+      [accountId],
+    );
+    if (override) {
+      await applyHoldingsSnapshot({ account_id: accountId, as_of: override.as_of, source: override.source, positions: override.positions });
+    }
   }
 
   return {
     transactions: rows.length,
+    stored: saved.length,
     lots: lots.length,
     coinbase: byAccount.get(COINBASE_ID)?.map((row) => ({ asset: row.asset, quantity: row.quantity, value: row.value })) ?? [],
     kraken: krakenId ? byAccount.get(krakenId)?.map((row) => ({ asset: row.asset, quantity: row.quantity, value: row.value })) ?? [] : [],
   };
+}
+
+export type SnapshotPosition = { asset: string; quantity: number; cost_basis: number; average_entry_price?: number };
+
+async function resolveAccount(accountId: string) {
+  if (accountId === "kraken") return krakenAccountId();
+  return accountId;
+}
+
+/** Official quantities win. CoinTracker lots keep their dates and are scaled to these totals. */
+export async function applyHoldingsSnapshot(input: { account_id: string; as_of: string; source: string; positions: SnapshotPosition[] }) {
+  const accountId = await resolveAccount(input.account_id);
+  const account = (await listAccounts({ include_inactive: true })).find((item) => item.account_id === accountId);
+  if (!account) throw badRequest("That account is not in this ledger.");
+  const positions = input.positions.length
+    ? input.positions
+    : (await sql<{ positions: SnapshotPosition[] }>("select positions from holdings_overrides where account_id = $1", [accountId]))[0]?.positions ?? [];
+  if (positions.length === 0) throw badRequest("Send at least one position.");
+  await sql(
+    `insert into holdings_overrides (account_id, as_of, source, positions) values ($1, $2, $3, $4::jsonb)
+     on conflict (account_id) do update set as_of = excluded.as_of, source = excluded.source, positions = excluded.positions, saved_at = now()`,
+    [accountId, input.as_of, input.source, JSON.stringify(positions)],
+  );
+
+  const today = await getToday();
+  const snapshotDate = input.as_of > today ? today : input.as_of;
+  await sql("delete from positions_snapshots where account_id = $1 and snapshot_date = any($2::date[])", [accountId, [...new Set([snapshotDate, today])]]);
+  let holdingsValue = 0;
+  for (const position of positions) {
+    const asset = position.asset.toUpperCase();
+    const price = await coinPrice(asset, today);
+    const value = price == null ? 0 : round2(position.quantity * price);
+    holdingsValue = round2(holdingsValue + value);
+    for (const date of [...new Set([snapshotDate, today])]) {
+      await sql(
+        `insert into positions_snapshots (snapshot_key, snapshot_date, source, account_id, asset, quantity, price, value_usd, cost_basis_usd)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [`snapshot|${accountId}|${date}|${asset}`, date, input.source, accountId, asset, position.quantity, price, value, position.cost_basis],
+      );
+    }
+    const lots = await sql<{ acquired: string | null; quantity: number; cost: number | null }>(
+      "select acquired::text as acquired, quantity, cost from imported_lots where account_id = $1 and upper(asset) = $2 and source = 'cointracker'",
+      [accountId, asset],
+    );
+    const scaled = scaleLotsToSnapshot(lots, position.quantity, position.cost_basis);
+    await sql("delete from imported_lots where account_id = $1 and upper(asset) = $2", [accountId, asset]);
+    for (const [index, lot] of scaled.entries()) {
+      await sql(
+        `insert into imported_lots (lot_key, account_id, asset, acquired, quantity, cost, source)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [`snapshot|${accountId}|${asset}|${index}`, accountId, asset, lot.acquired, lot.quantity, lot.cost, lot.residual ? "snapshot-residual" : "cointracker"],
+      );
+    }
+  }
+  if (accountId === COINBASE_ID) {
+    const gap = round2(account.balance - holdingsValue);
+    if (Math.abs(gap) > 1) {
+      for (const date of [...new Set([snapshotDate, today])]) {
+        await sql(
+          `insert into positions_snapshots (snapshot_key, snapshot_date, source, account_id, asset, asset_name, quantity, price, value_usd, cost_basis_usd)
+           values ($1, $2, $3, $4, 'Unreconciled', 'Unreconciled', null, null, $5, null)`,
+          [`snapshot|${accountId}|${date}|Unreconciled`, date, input.source, accountId, gap],
+        );
+      }
+    }
+  } else {
+    await setBalance(sql, accountId, today, holdingsValue, input.source);
+  }
+  return { account_id: accountId, as_of: input.as_of, positions: positions.length, value: holdingsValue };
 }
