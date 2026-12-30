@@ -196,7 +196,8 @@ test("net worth counts one Hyperliquid balance per date and keeps the EVM wallet
 test("Kraken stays idle without keys and records balances and trades when the key is set", async () => {
   const idle = await call("POST", "/exchanges/sync", {});
   expect(idle.status).toBe(200);
-  expect(idle.body).toMatchObject({ status: "idle" });
+  expect(idle.body.kraken).toMatchObject({ status: "idle" });
+  expect(idle.body.coinbase).toMatchObject({ status: "idle" });
 
   process.env.KRAKEN_API_KEY = "public-key";
   process.env.KRAKEN_API_SECRET = Buffer.from("kraken-secret").toString("base64");
@@ -221,7 +222,7 @@ test("Kraken stays idle without keys and records balances and trades when the ke
   });
 
   const synced = await call("POST", "/exchanges/sync", {});
-  expect(synced.body.status).toBe("ok");
+  expect(synced.body.kraken.status).toBe("ok");
   const holdings = (await call("GET", "/holdings?account_id=kraken")).body.items;
   expect(holdings).toMatchObject([{ asset: "ZEC", quantity: 1.5, price: 42 }]);
   const trades = (await call("GET", "/trades?account_id=kraken&limit=20")).body.items as { raw_type: string; trade_ts_utc: string; asset: string }[];

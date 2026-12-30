@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { AreaChart, Donut, PALETTE } from "@/components/charts";
+import { ByAssetView, EmptyHoldings } from "@/components/by-asset";
 import { WalletStrip } from "@/components/wallets";
 import { cn, Loading, PageHead, Segmented } from "@/components/ui";
 import { qs, useApi } from "@/lib/api";
@@ -25,6 +26,7 @@ export default function InvestmentsPage() {
 function Portfolio() {
   const [period, setPeriod] = useStored<InvestPeriod>("invest-period", "1M");
   const [split, setSplit] = useState<"by_sector" | "by_class" | "by_account">("by_sector");
+  const [view, setView] = useStored<"account" | "asset">("invest-asset-view", "account");
   const { data: p, error, mutate } = useApi<Awaited<ReturnType<typeof getPortfolio>>>(`/investments?range=6M`);
   const { data: pnl } = useApi<Awaited<ReturnType<typeof getPeriodPnl>>>(`/investments/period${qs({ period })}`);
   if (!p) return <Loading error={error} retry={() => mutate()} />;
@@ -97,7 +99,10 @@ function Portfolio() {
         </div>
       </section>
 
-      <Holdings rows={p.holdings} />
+      <div className="mt-4">
+        <Segmented label="Holdings view" value={view} onChange={setView} options={[{ value: "account", label: "By account" }, { value: "asset", label: "By asset" }]} />
+      </div>
+      {view === "asset" ? <div className="mt-3"><ByAssetView /></div> : <Holdings rows={p.holdings} accounts={p.accounts} />}
 
       <section className="mt-4 rounded-2xl border bg-surface p-4">
         <div className="flex items-baseline justify-between gap-3">
@@ -118,12 +123,21 @@ function Portfolio() {
   );
 }
 
-function Holdings({ rows }: { rows: Holding[] }) {
+function Holdings({ rows, accounts }: { rows: Holding[]; accounts: { account_id: string; name: string; institution: string | null; coverage: string; gap_note: string | null; balance: number }[] }) {
+  const missing = accounts.filter((a) => a.coverage === "balance_only" || a.coverage === "partial");
   const [open, setOpen] = useState<string | null>(null);
   const list = [...rows].sort((a, b) => b.value - a.value);
   return (
     <section className="mt-4 overflow-hidden rounded-2xl border bg-surface">
       <h2 className="px-4 pt-4 text-sm font-semibold">Holdings</h2>
+      {missing.map((account) => (
+        <div key={account.account_id} className="border-t pt-2">
+          <p className="px-4 text-sm font-medium">{account.name} · {money(account.balance)}</p>
+          {account.coverage === "balance_only"
+            ? <EmptyHoldings account={{ ...account, kind: "investment" }} coverage={account as never} />
+            : <p className="px-4 pb-2 text-[13px] text-muted">{account.gap_note}</p>}
+        </div>
+      ))}
       <ul className="mt-2">
         {list.map((h) => {
           const key = `${h.account_id}|${h.asset}`;

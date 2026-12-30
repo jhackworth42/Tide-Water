@@ -415,10 +415,18 @@ route({ method: "DELETE", path: "/goals/{goal_id}", tag: "Goals", summary: "Dele
 route({ method: "POST", path: "/exchanges/sync", tag: "Investments",
   summary: "Refresh the optional Kraken connector",
   description: "Reads Kraken balances, ledger entries and trades when KRAKEN_API_KEY and KRAKEN_API_SECRET are set. Does nothing when they are not.",
-  body: none, handler: () => syncKraken(true) });
+  body: none, handler: async () => ({ kraken: await syncKraken(true), coinbase: await (await import("../coinbase")).syncCoinbase(true) }) });
 route({ method: "GET", path: "/holdings", tag: "Investments", summary: "Latest positions in every account",
   query: z.object({ account_id: s.id.optional(), asset_class: z.string().max(100).optional() }),
-  handler: async ({ query }) => ({ items: await investments.getHoldings(query) }) });
+  handler: async ({ query }) => ({
+    items: await investments.getHoldings(query),
+    coverage: query.account_id ? (await investments.accountCoverage(query.account_id))[0] ?? null : undefined,
+  }) });
+route({ method: "GET", path: "/investments/by-asset", tag: "Investments", summary: "Holdings grouped by asset across accounts",
+  handler: () => import("../by-asset").then((m) => m.getByAsset()) });
+route({ method: "POST", path: "/accounts/{account_id}/holdings", tag: "Investments", summary: "Save a manual holding and price it",
+  body: z.object({ asset: z.string().trim().min(1).max(12), quantity: z.number().positive() }),
+  handler: ({ params, body }) => import("../manual-holdings").then((m) => m.saveManualHolding(params.account_id, body)) });
 route({ method: "GET", path: "/trades", tag: "Investments", summary: "The per-trade ledger", query: s.tradeQuery,
   handler: ({ query }) => investments.listTrades(query) });
 route({ method: "GET", path: "/cash-flows", tag: "Investments",

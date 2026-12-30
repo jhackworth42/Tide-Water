@@ -8,17 +8,20 @@ export const clearPrices = () => cache.clear();
 const usable = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
 
 async function fromLlama(ids: string[], signal?: AbortSignal) {
+  const key = (id: string) => (id.includes(":") ? id : `coingecko:${id}`);
   const { coins } = await fetchJson<{ coins?: Record<string, { price?: number }> }>(
-    `https://coins.llama.fi/prices/current/${ids.map((id) => `coingecko:${id}`).join(",")}`, { signal },
+    `https://coins.llama.fi/prices/current/${ids.map(key).join(",")}`, { signal },
   );
-  return ids.map((id) => [id, coins?.[`coingecko:${id}`]?.price] as const);
+  return ids.map((id) => [id, coins?.[key(id)]?.price] as const);
 }
 
 async function fromCoinGecko(ids: string[], signal?: AbortSignal) {
+  const gecko = ids.filter((id) => !id.includes(":"));
+  if (gecko.length === 0) return [];
   const coins = await fetchJson<Record<string, { usd?: number }>>(
-    `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(",")}&vs_currencies=usd`, { signal },
+    `https://api.coingecko.com/api/v3/simple/price?ids=${gecko.join(",")}&vs_currencies=usd`, { signal },
   );
-  return ids.map((id) => [id, coins?.[id]?.usd] as const);
+  return gecko.map((id) => [id, coins?.[id]?.usd] as const);
 }
 
 /**

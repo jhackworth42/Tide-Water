@@ -2,6 +2,8 @@ import type { Range } from "@/lib/dates";
 import { listAccounts, setBalance } from "./accounts";
 import { hyperliquidUsdPrice } from "./chain/hyperliquid";
 import { hiddenHyperliquidAccountIds, isHyperliquid, uncountedHyperliquidAccountIds, visibleHoldings } from "./holdings-view";
+import { syncCoinbaseIfDue } from "./coinbase";
+import { repairEmptyWallets } from "./holdings-repair";
 import { syncKrakenIfDue } from "./kraken";
 import { closeOn, historicalCloses } from "./prices";
 import { BENCHMARKS, benchmarkCloses, indexTo, type BenchmarkId } from "./benchmarks";
@@ -99,6 +101,8 @@ async function priceMissing(rows: { asset: string; asset_class: string; account_
 
 export async function getHoldings(filter: { account_id?: string; asset_class?: string } = {}): Promise<Holding[]> {
   await syncKrakenIfDue();
+  await syncCoinbaseIfDue();
+  await repairEmptyWallets();
   type Row = Omit<Holding, "asset_class" | "gain" | "gain_pct" | "change" | "weight" | "portfolio_weight" | "sector"> & {
     asset_class: string | null; prev_value: number | null; ledger_name: string | null; source: string | null;
   };
@@ -162,6 +166,7 @@ export type AccountCoverage = {
   unallocated: number;
   coverage: "full" | "partial" | "balance_only" | "empty";
   positions: number;
+  gap_note: string | null;
 };
 
 /** How much of each investment account's balance is explained by its latest holdings. */
@@ -169,6 +174,7 @@ export async function accountCoverage(accountId?: string): Promise<AccountCovera
   const holdings = await getHoldings();
   const accounts = await listAccounts();
   const hidden = hiddenHyperliquidAccountIds(accounts);
+  const notes = await gapNotes(accounts.map((a) => a.account_id));
   return accounts
     .filter((a) => (a.kind === "investment" || a.kind === "crypto") && !hidden.has(a.account_id) && (!accountId || a.account_id === accountId))
     .map((a) => {
@@ -182,9 +188,43 @@ export async function accountCoverage(accountId?: string): Promise<AccountCovera
       return {
         account_id: a.account_id, name: a.name, institution: a.institution, balance: a.balance,
         holdings_value, unallocated, coverage, positions: rows.length,
+        gap_note: coverage === "partial" || coverage === "balance_only" ? notes.get(a.account_id) ?? null : null,
       };
     })
     .sort((a, b) => b.balance - a.balance);
+}
+
+/** Why an account balance and its holdings disagree, from the trades and snapshot dates already stored. */
+async function gapNotes(accountIds: string[]) {
+  const notes = new Map<string, string>();
+  if (accountIds.length === 0) return notes;
+  const rows = await sql<{ account_id: string; snapshot_date: string | null; balance_date: string | null; missing: string | null }>(
+    `with latest as (
+       select account_id, max(snapshot_date) as snapshot_date from positions_snapshots
+       where account_id = any($1::varchar[]) group by account_id
+     ), held as (
+       select p.account_id, upper(p.asset) as asset from positions_snapshots p
+       join latest l on l.account_id = p.account_id and l.snapshot_date = p.snapshot_date
+     )
+     select a.account_id, l.snapshot_date::text as snapshot_date, b.balance_date::text as balance_date,
+       (select string_agg(distinct t.asset, ', ') from trades t
+         where t.account_id = a.account_id and not coalesce(t.excluded, false) and t.asset is not null
+           and upper(t.asset) not in (select asset from held h where h.account_id = a.account_id)
+           and lower(coalesce(t.side, '')) like 'buy%') as missing
+     from accounts a
+     left join latest l on l.account_id = a.account_id
+     left join lateral (select balance_date from balance_history h where h.account_id = a.account_id order by balance_date desc limit 1) b on true
+     where a.account_id = any($1::varchar[])`,
+    [accountIds],
+  );
+  for (const row of rows) {
+    if (row.missing) notes.set(row.account_id, `Trades include ${row.missing}, which the latest holdings do not.`);
+    else if (row.snapshot_date && row.balance_date && row.balance_date > row.snapshot_date) {
+      notes.set(row.account_id, `Balance is from ${row.balance_date}; holdings are from ${row.snapshot_date}.`);
+    } else if (!row.snapshot_date) notes.set(row.account_id, "No holdings snapshot is stored.");
+    else notes.set(row.account_id, "The balance is higher than the holdings. The gap may be cash or a fund with no row.");
+  }
+  return notes;
 }
 
 function remainderSlices(accounts: AccountCoverage[]) {

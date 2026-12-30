@@ -79,7 +79,7 @@ export function Wallets() {
       <Card>
         <CardHead title="What gets counted" />
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted">
-          <li><span className="font-medium text-text">EVM:</span> ETH, POL and HYPE, plus major tokens: stablecoins, wrapped and staked ETH, wrapped BTC, ARB and OP.</li>
+          <li><span className="font-medium text-text">EVM:</span> ETH, POL and HYPE, plus major tokens: stablecoins, wrapped and staked ETH, wrapped BTC, ARB, OP, AAVE, stkAAVE and 3Crv.</li>
           <li><span className="font-medium text-text">Solana:</span> SOL and major tokens such as USDC, USDT, JUP, JitoSOL and mSOL.</li>
           <li><span className="font-medium text-text">Hyperliquid:</span> spot, lent and staked tokens, perps, vaults, and your last 2,000 trades. Add the same address as EVM to include HyperEVM.</li>
           <li>Not counted: other tokens, NFTs, SOL in stake accounts, and deposits in DeFi apps outside Hyperliquid.</li>

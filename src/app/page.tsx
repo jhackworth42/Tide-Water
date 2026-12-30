@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { AccountModal } from "@/components/account-form";
+import { ByAssetView, EmptyHoldings } from "@/components/by-asset";
 import { AreaChart, PALETTE, StackBar } from "@/components/charts";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
 import { UpcomingPayments } from "@/components/upcoming-payments";
@@ -15,7 +16,7 @@ import { money, money0, percent, quantity, signed, signed0, signedPercent } from
 import { HOME_GROUP_LABEL, HOME_GROUP_ORDER, homeGroup, showsHoldings, type HomeGroup } from "@/lib/home-groups";
 import { useStored } from "@/lib/hooks";
 import type { Account } from "@/server/accounts";
-import type { Holding } from "@/server/investments";
+import type { AccountCoverage, Holding } from "@/server/investments";
 import type { getNetWorth } from "@/server/networth";
 import type { Transaction } from "@/server/transactions";
 
@@ -31,14 +32,19 @@ function Home() {
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(params.get("account"));
   const [txn, setTxn] = useState<string | null>(null);
+  const [view, setView] = useStored<"account" | "asset">("home-asset-view", "account");
+  const [showEmpty, setShowEmpty] = useState(false);
   if (!worth || !accounts) return <Loading error={error} retry={() => mutate()} />;
   const active = accounts.items.filter((a) => a.active);
   const closed = accounts.items.filter((a) => !a.active);
+  const empty = active.filter((a) => a.balance === 0);
+  const visible = active.filter((a) => a.balance !== 0 || showEmpty);
   const groups = new Map<HomeGroup, Account[]>();
-  for (const account of active) {
+  for (const account of visible) {
     const group = homeGroup(account);
     groups.set(group, [...(groups.get(group) ?? []), account]);
   }
+  const invested = new Set(["investment", "crypto", "retirement"]);
   const first = worth.points[0];
   return (
     <>
@@ -62,7 +68,9 @@ function Home() {
       </section>
       <div className="mt-4"><UpcomingPayments /></div>
       <div className="mt-6 space-y-5">
-        {HOME_GROUP_ORDER.filter((g) => groups.has(g)).map((group) => {
+        <Segmented label="Holdings view" value={view} onChange={setView} options={[{ value: "account", label: "By account" }, { value: "asset", label: "By asset" }]} />
+        {view === "asset" && <ByAssetView />}
+        {HOME_GROUP_ORDER.filter((g) => groups.has(g) && !(view === "asset" && invested.has(g))).map((group) => {
           const list = groups.get(group)!;
           const total = list.filter((a) => a.include_in_net_worth).reduce((s, a) => s + a.balance, 0);
           return (
@@ -79,6 +87,9 @@ function Home() {
             </section>
           );
         })}
+        {empty.length > 0 && !showEmpty && (
+          <button type="button" className="px-1 text-[13px] text-muted" onClick={() => setShowEmpty(true)}>Show empty</button>
+        )}
         {closed.length > 0 && (
           <section>
             <h2 className="mb-2 px-1 text-sm font-semibold text-muted">Closed</h2>
@@ -107,17 +118,17 @@ function AccountAccordion({ account, open, onToggle, onTxn }: { account: Account
         <span className="text-sm font-medium">{money(account.balance)}</span>
         <ChevronDown className={cn("size-4 text-muted transition-transform", open && "rotate-180")} />
       </button>
-      {open && (showsHoldings(account) ? <HoldingList accountId={account.account_id} /> : <TxnList accountId={account.account_id} onTxn={onTxn} />)}
+      {open && (showsHoldings(account) ? <HoldingList account={account} /> : <TxnList accountId={account.account_id} onTxn={onTxn} />)}
       {open && <div className="px-4 pb-3"><Link href={`/accounts/${encodeURIComponent(account.account_id)}`} className="text-[13px] text-muted hover:text-text">Account details</Link></div>}
     </li>
   );
 }
 
-function HoldingList({ accountId }: { accountId: string }) {
-  const { data } = useApi<{ items: Holding[] }>(`/holdings${qs({ account_id: accountId })}`);
+function HoldingList({ account }: { account: Account }) {
+  const { data } = useApi<{ items: Holding[]; coverage?: AccountCoverage | null }>(`/holdings${qs({ account_id: account.account_id })}`);
   if (!data) return <p className="px-4 pb-3 text-sm text-muted">Loading…</p>;
   const rows = [...data.items].sort((a, b) => b.value - a.value);
-  if (rows.length === 0) return <p className="px-4 pb-3 text-sm text-muted">No holdings</p>;
+  if (rows.length === 0) return <EmptyHoldings account={account} coverage={data.coverage} />;
   const slices = rows.slice(0, 8).map((h, i) => ({ key: h.asset, label: h.asset, value: h.value, color: PALETTE[i % PALETTE.length] }));
   return (
     <div className="px-4 pb-2">
@@ -136,6 +147,7 @@ function HoldingList({ accountId }: { accountId: string }) {
           </li>
         ))}
       </ul>
+      {data.coverage?.gap_note && <p className="pb-2 text-[13px] text-muted">{data.coverage.gap_note}</p>}
     </div>
   );
 }

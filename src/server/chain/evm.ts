@@ -24,6 +24,9 @@ const ASSETS: Record<string, { name: string; price_id: string }> = {
   stETH: { name: "Lido Staked Ether", price_id: "staked-ether" },
   wstETH: { name: "Lido Wrapped Staked Ether", price_id: "wrapped-steth" },
   cbETH: { name: "Coinbase Staked Ether", price_id: "coinbase-wrapped-staked-eth" },
+  AAVE: { name: "Aave", price_id: "aave" },
+  stkAAVE: { name: "Staked Aave", price_id: "aave" },
+  "3Crv": { name: "Curve 3pool", price_id: "ethereum:0x6c3F90f043a72FA612cbac8115EE7e52BDe6E490" },
   kHYPE: { name: "Kinetic Staked HYPE", price_id: "kinetic-staked-hype" },
   ARB: { name: "Arbitrum", price_id: "arbitrum" },
   OP: { name: "Optimism", price_id: "optimism" },
@@ -43,6 +46,8 @@ const CHAINS: Record<EvmChain, Chain> = {
       t("WBTC", "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", 8), t("cbBTC", CBBTC, 8),
       t("stETH", "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84"), t("wstETH", "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0"),
       t("cbETH", "0xBe9895146f7AF43049ca1c1AE358B0541Ea49704"), t("ARB", "0xB50721BCf8d664c30412Cfbc6cf7a15145234ad1"),
+      t("AAVE", "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9"), t("stkAAVE", "0x4da27a545c0c5B758a6BA100e3a049001de870f5"),
+      t("3Crv", "0x6c3F90f043a72FA612cbac8115EE7e52BDe6E490"),
     ],
   },
   arbitrum: {
