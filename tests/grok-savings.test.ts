@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "vitest";
+import { sql } from "@/server/db";
 import { call, rpc } from "./helpers";
 
 test("savings entries can be created, confirmed, and totaled by type", async () => {
@@ -6,11 +8,15 @@ test("savings entries can be created, confirmed, and totaled by type", async () 
   expect(listed.status).toBe(200);
   const ids = listed.body.items.map((item: { entry_id: string }) => item.entry_id);
   expect(ids).toEqual(expect.arrayContaining(["grok_roth_cash_20261230", "grok_copilot_20261230", "grok_cointracker_20261230"]));
-  expect(listed.body.annual_run_rate).toBeGreaterThanOrEqual(400);
+  expect(listed.body.annual_run_rate).toBeGreaterThanOrEqual(480);
   expect(listed.body.headline).toBe(listed.body.one_time_total + listed.body.annual_run_rate);
-  expect(listed.body.replaced_apps.annual_run_rate).toBe(295);
+  expect(listed.body.replaced_apps.annual_run_rate).toBe(375);
+  expect(listed.body.items.find((item: { entry_id: string }) => item.entry_id === "grok_cointracker_20261230")).toMatchObject({
+    annual_value_usd: 280,
+    basis: "Charged 2x $140 on Amex Plat 3005 on Dec 30, 2025; Prime auto-renews Dec 30, 2026",
+  });
   expect(listed.body.by_type.find((row: { type: string }) => row.type === "yield").annual_run_rate).toBeGreaterThanOrEqual(105);
-  expect(listed.body.by_type.find((row: { type: string }) => row.type === "subscription").annual_run_rate).toBeGreaterThanOrEqual(295);
+  expect(listed.body.by_type.find((row: { type: string }) => row.type === "subscription").annual_run_rate).toBeGreaterThanOrEqual(375);
 
   const created = await call("POST", "/grok-savings", {
     date: "2026-12-30",
@@ -28,7 +34,7 @@ test("savings entries can be created, confirmed, and totaled by type", async () 
   expect(updated.body).toMatchObject({ status: "confirmed", annual_value_usd: 42 });
 
   const tools = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_grok_savings", arguments: {} } });
-  expect(tools.body.result.structuredContent.replaced_apps.annual_run_rate).toBe(295);
+  expect(tools.body.result.structuredContent.replaced_apps.annual_run_rate).toBe(375);
   const mcpCreate = await rpc({
     jsonrpc: "2.0", id: 2, method: "tools/call",
     params: { name: "create_grok_savings", arguments: { date: "2026-12-30", action: "Used a card credit", one_time_value_usd: 25, basis: "Statement credit", type: "refund", status: "confirmed" } },
@@ -39,4 +45,18 @@ test("savings entries can be created, confirmed, and totaled by type", async () 
     params: { name: "update_grok_savings", arguments: { entry_id: mcpCreate.body.result.structuredContent.entry_id, one_time_value_usd: 30 } },
   });
   expect(mcpUpdate.body.result.structuredContent.one_time_value_usd).toBe(30);
+});
+
+test("the CoinTracker seed correction updates a row that is already stored", async () => {
+  await call("GET", "/grok-savings");
+  await sql(
+    `update grok_savings set annual_value_usd = 200, basis = 'CoinTracker subscription at about $200 a year' where entry_id = 'grok_cointracker_20261230'`,
+  );
+  await sql(await readFile("migrations/017_cointracker_savings.sql", "utf8"));
+  const listed = await call("GET", "/grok-savings");
+  expect(listed.body.items.find((item: { entry_id: string }) => item.entry_id === "grok_cointracker_20261230")).toMatchObject({
+    annual_value_usd: 280,
+    basis: "Charged 2x $140 on Amex Plat 3005 on Dec 30, 2025; Prime auto-renews Dec 30, 2026",
+  });
+  expect(listed.body.replaced_apps.annual_run_rate).toBe(375);
 });
