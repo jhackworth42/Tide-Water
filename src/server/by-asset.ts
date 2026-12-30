@@ -67,7 +67,7 @@ export async function getByAsset() {
         account_id: account.account_id, account_name: account.name, quantity: null, value: account.balance,
       });
     } else if (account.coverage === "partial" && account.unallocated > 1) {
-      put("unclassified", `unallocated:${account.account_id}`, account.name, `${account.name} unallocated`, {
+      put("unclassified", `unallocated:${account.account_id}`, account.name, /empower/i.test(`${account.name} ${account.institution ?? ""}`) ? "Not itemized by Empower" : `${account.name} unallocated`, {
         account_id: account.account_id, account_name: account.name, quantity: null, value: account.unallocated,
       });
     }

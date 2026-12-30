@@ -114,7 +114,7 @@ test("MCP lists every tool, runs them, and reports failures as tool errors", asy
   expect(names).toEqual([
     "get_net_worth", "list_accounts", "query_transactions", "get_budget_status", "get_spending_breakdown", "list_recurring",
     "list_bank_alerts", "update_bank_alert_settings",
-    "list_card_credits", "get_portfolio_holdings", "query_trades", "list_securities", "list_security_lots", "get_investment_performance", "get_investment_counterfactual",
+    "list_card_credits", "get_tax_harvest", "get_portfolio_holdings", "query_trades", "list_securities", "list_security_lots", "get_investment_performance", "get_investment_counterfactual",
     "upsert_sync_batch", "update_transaction", "create_category_rule",
     "list_wallets", "add_wallet", "sync_exchanges", "sync_wallets", "update_recurring", "detect_recurring",
     "list_reimbursements", "update_reimbursement", "match_reimbursements", "list_opportunities", "create_opportunity", "update_opportunity",

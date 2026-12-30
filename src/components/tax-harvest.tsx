@@ -1,0 +1,58 @@
+"use client";
+
+import { useState } from "react";
+import { cn } from "@/components/ui";
+import { qs, useApi } from "@/lib/api";
+import { money, signed } from "@/lib/format";
+import type { getTaxHarvest } from "@/server/tlh";
+
+type Harvest = Awaited<ReturnType<typeof getTaxHarvest>>;
+
+export function TaxHarvestCard() {
+  const [asOf, setAsOf] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const { data } = useApi<Harvest>(`/tax/harvest${qs({ as_of: asOf || undefined })}`);
+  if (!data) return null;
+  const top = data.candidates.slice(0, 5);
+  const max = Math.max(1, ...top.map((row) => Math.abs(row.gain ?? 0)));
+  const aggregate = data.candidates.some((row) => row.basis_source === "aggregate");
+  return (
+    <section className="mt-4 rounded-2xl border bg-surface p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold">Tax-loss harvest</h2>
+          <p className="mt-1 text-2xl font-semibold tracking-tight">{money(data.harvestable_short_term + data.harvestable_long_term)}</p>
+          <p className="text-sm text-muted">Saved {money(data.estimated_tax_saved)} · estimate, not tax advice</p>
+        </div>
+        <label className="text-[13px] text-muted">
+          As of
+          <input type="date" value={asOf || data.as_of} onChange={(e) => setAsOf(e.target.value)} className="ml-2 h-8 rounded-lg border bg-bg px-2 text-sm text-text" />
+        </label>
+      </div>
+      {aggregate && <p className="mt-2 text-[13px] text-muted">Aggregate basis</p>}
+      <ul className="mt-3">
+        {top.length === 0 && <li className="text-sm text-muted">No candidates</li>}
+        {top.map((row) => (
+          <li key={row.id}>
+            <button type="button" className="grid w-full grid-cols-[4.5rem_minmax(0,1fr)_5.5rem] items-center gap-2 py-1.5 text-left text-sm" onClick={() => setOpen(open === row.id ? null : row.id)}>
+              <span className="truncate font-medium">{row.asset}</span>
+              <span className="relative h-2 rounded-full bg-raised">
+                <span className="absolute top-0 h-2 rounded-full bg-bad" style={{ width: `${Math.abs(row.gain ?? 0) / max * 100}%` }} />
+              </span>
+              <span className="text-right text-bad">{signed(row.gain ?? 0)}</span>
+            </button>
+            {open === row.id && (
+              <p className="pb-2 text-[13px] text-muted">
+                {row.term === "unknown" ? "Term unknown" : row.term === "long" ? "Long-term" : `Short-term · ${row.days_to_long_term} days to long-term`}
+                {row.wash_sale ? " · Wash sale" : ""}
+                {row.basis_source === "aggregate" ? " · Aggregate basis" : ""}
+                {row.replacement ? ` · ${row.replacement.note}` : ""}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className={cn("mt-2 text-[13px] text-muted")}>{data.crypto_note}</p>
+    </section>
+  );
+}

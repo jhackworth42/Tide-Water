@@ -112,6 +112,10 @@ tool({ name: "update_bank_alert_settings", title: "Upcoming card payment setting
 tool({ name: "list_card_credits", title: "Card credits",
   description: "Card perks and statement credits with used and remaining amounts and expiry dates.",
   input: z.object({ account_id: z.string().optional() }), run: ({ account_id }) => getCardCredits(account_id) });
+tool({ name: "get_tax_harvest", title: "Tax-loss harvest",
+  description: "Estimate, not tax advice. Harvestable losses as of a date, with wash-sale flags.",
+  input: z.object({ as_of: s.date.optional(), method: z.enum(["fifo", "hifo", "specific"]).optional() }),
+  run: (a) => import("./tlh").then((m) => m.getTaxHarvest({ asOf: a.as_of, method: a.method })) });
 tool({ name: "get_portfolio_holdings", title: "Portfolio",
   description: "Investment value, cost basis, unrealized gains, allocation and every current position.",
   input: z.object({ account_id: z.string().optional(), asset_class: z.string().optional() }),

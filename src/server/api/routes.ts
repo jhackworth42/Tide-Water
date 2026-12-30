@@ -422,6 +422,22 @@ route({ method: "GET", path: "/holdings", tag: "Investments", summary: "Latest p
     items: await investments.getHoldings(query),
     coverage: query.account_id ? (await investments.accountCoverage(query.account_id))[0] ?? null : undefined,
   }) });
+route({ method: "GET", path: "/tax/harvest", tag: "Tax", summary: "Tax-loss harvest estimate for one date",
+  description: "Estimate, not tax advice. Taxable accounts only. FIFO unless method is hifo or specific.",
+  query: z.object({
+    as_of: s.date.optional(),
+    method: z.enum(["fifo", "hifo", "specific"]).optional(),
+    threshold_usd: z.coerce.number().optional(),
+    threshold_pct: z.coerce.number().optional(),
+    st_rate: z.coerce.number().optional(),
+    lt_rate: z.coerce.number().optional(),
+    state_rate: z.coerce.number().optional(),
+    crypto_wash_sale_rule: z.enum(["true", "false"]).optional(),
+  }),
+  handler: ({ query }) => import("../tlh").then((m) => m.getTaxHarvest({
+    asOf: query.as_of, method: query.method, thresholdUsd: query.threshold_usd, thresholdPct: query.threshold_pct,
+    stRate: query.st_rate, ltRate: query.lt_rate, stateRate: query.state_rate, cryptoWashSale: query.crypto_wash_sale_rule === "true",
+  })) });
 route({ method: "GET", path: "/investments/by-asset", tag: "Investments", summary: "Holdings grouped by asset across accounts",
   handler: () => import("../by-asset").then((m) => m.getByAsset()) });
 route({ method: "POST", path: "/accounts/{account_id}/holdings", tag: "Investments", summary: "Save a manual holding and price it",

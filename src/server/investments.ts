@@ -221,8 +221,17 @@ async function gapNotes(accountIds: string[]) {
     if (row.missing) notes.set(row.account_id, `Trades include ${row.missing}, which the latest holdings do not.`);
     else if (row.snapshot_date && row.balance_date && row.balance_date > row.snapshot_date) {
       notes.set(row.account_id, `Balance is from ${row.balance_date}; holdings are from ${row.snapshot_date}.`);
-    } else if (!row.snapshot_date) notes.set(row.account_id, "No holdings snapshot is stored.");
+    }     else if (!row.snapshot_date) notes.set(row.account_id, "No holdings snapshot is stored.");
     else notes.set(row.account_id, "The balance is higher than the holdings. The gap may be cash or a fund with no row.");
+  }
+  const named = await sql<{ account_id: string; name: string }>(
+    `select a.account_id, concat_ws(' ', p.nickname, a.account_name, a.institution, a.account_id) as name
+     from accounts a left join account_profiles p on p.account_id = a.account_id
+     where a.account_id = any($1::varchar[])`,
+    [accountIds],
+  );
+  for (const row of named) {
+    if (/empower/i.test(row.name) && notes.has(row.account_id)) notes.set(row.account_id, "Not itemized by Empower");
   }
   return notes;
 }
@@ -233,7 +242,7 @@ function remainderSlices(accounts: AccountCoverage[]) {
       return [{ key: `balance:${a.account_id}`, label: `${a.name} · balance only`, value: a.balance }];
     }
     if (a.coverage === "partial" && a.unallocated > 1) {
-      return [{ key: `unallocated:${a.account_id}`, label: `${a.name} · unallocated`, value: a.unallocated }];
+      return [{ key: `unallocated:${a.account_id}`, label: /empower/i.test(`${a.name} ${a.institution ?? ""}`) ? "Not itemized by Empower" : `${a.name} · unallocated`, value: a.unallocated }];
     }
     return [];
   });

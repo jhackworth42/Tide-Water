@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { AreaChart, Donut, PALETTE } from "@/components/charts";
 import { ByAssetView, EmptyHoldings } from "@/components/by-asset";
+import { TaxHarvestCard } from "@/components/tax-harvest";
 import { WalletStrip } from "@/components/wallets";
 import { cn, Loading, PageHead, Segmented } from "@/components/ui";
 import { qs, useApi } from "@/lib/api";
@@ -40,6 +41,7 @@ function Portfolio() {
         <Link href="/investments?tab=trades" className="text-[13px] text-muted hover:text-text">Trades</Link>
       </PageHead>
       <WalletStrip />
+      <TaxHarvestCard />
       <section className="rounded-2xl border bg-surface p-4 sm:p-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
