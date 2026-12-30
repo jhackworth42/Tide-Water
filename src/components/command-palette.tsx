@@ -76,7 +76,7 @@ function Results({ onClose }: { onClose: () => void }) {
         {found.length > 0 && (
           <Command.Group heading="Accounts" className={group}>
             {found.map((a) => (
-              <Command.Item key={a.account_id} value={`account ${a.account_id}`} onSelect={() => go(`/accounts/${encodeURIComponent(a.account_id)}`)} className={row}>
+              <Command.Item key={a.account_id} value={`account ${a.account_id}`} onSelect={() => go(`/?account=${encodeURIComponent(a.account_id)}`)} className={row}>
                 <span className="min-w-0 flex-1 truncate">{a.name} <span className="text-muted">{a.institution}</span></span>
                 {money(a.balance)}
               </Command.Item>

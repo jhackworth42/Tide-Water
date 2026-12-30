@@ -6,11 +6,11 @@ import { dayOfMonth } from "@/lib/dates";
 const today = "2026-12-28";
 const bank = (fields: Partial<BankAccount> = {}): BankAccount => ({
   account_id:"checking", name:"Checking", kind:"cash", account_type:"checking",
-  balance:1200, balance_date:today, active:true, next_due_date:null, statement_balance:null,
+  balance:1200, balance_date:today, active:true, next_due_date:null, due_date_estimated:false, statement_balance:null,
   minimum_payment:null, ...fields,
 });
 const card = (fields: Partial<BankAccount> = {}) => bank({account_id:"card", name:"Card", kind:"credit",
-  next_due_date:"2027-01-04", statement_balance:900, balance:1000, minimum_payment:30, ...fields});
+  next_due_date:"2027-01-04", due_date_estimated:true, statement_balance:900, balance:1000, minimum_payment:30, ...fields});
 const settings: AlertSettings = {buffer:500, lead_business_days:7, cards:[{card_id:"card",
   funding_account_id:"checking", basis:"statement", handled_date:null}]};
 const bill = (fields: Partial<Payment> = {}): Payment => ({id:"bill",name:"Bill",date:"2027-01-05",
@@ -63,4 +63,9 @@ it("persists card funding via authenticated API and returns payment alerts", asy
   expect((await call("GET","/bank-alerts")).body.settings).toMatchObject({ buffer: 500, lead_business_days: 7 });
   const cardPayment = (await call("GET","/bank-alerts")).body.payments.find((p: { source: string }) => p.source === "card");
   expect(cardPayment).toMatchObject({ date_estimated: true, amount_source: "recorded_statement" });
+  await call("PATCH", "/accounts/risk-card", { next_payment_due_date: d, minimum_payment: 35 });
+  const issuer = (await call("GET", "/accounts/risk-card")).body;
+  expect(issuer).toMatchObject({ next_due_date: d, due_date_estimated: false, minimum_payment: 35 });
+  const issuerPayment = (await call("GET", "/bank-alerts")).body.payments.find((p: { source: string }) => p.source === "card");
+  expect(issuerPayment).toMatchObject({ date: d, date_estimated: false });
 });

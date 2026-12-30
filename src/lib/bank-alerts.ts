@@ -1,5 +1,5 @@
 import { addDays } from "./dates";
-import { bankKind } from "./flight-deck";
+import { bankKind } from "./bank-kind";
 import type { Account } from "@/server/accounts";
 
 export const DEFAULT_BUFFER = 500;
@@ -33,7 +33,7 @@ export function shiftBusinessDays(date: string, days: number) {
   return d;
 }
 
-export type BankAccount = Pick<Account,"account_id"|"name"|"kind"|"account_type"|"balance"|"balance_date"|"active"|"next_due_date"|"statement_balance"|"minimum_payment">;
+export type BankAccount = Pick<Account,"account_id"|"name"|"kind"|"account_type"|"balance"|"balance_date"|"active"|"next_due_date"|"due_date_estimated"|"statement_balance"|"minimum_payment">;
 export type BankAlert = {
   id: string; kind: "shortfall" | "buffer" | "stale" | "unassigned" | "unknown_amount" | "due";
   severity: "urgent" | "warning" | "notice";
@@ -63,7 +63,7 @@ export function bankAlerts(accounts: BankAccount[], recurring: Payment[], settin
     if (amount === 0 || (amount === null && card.balance_date && card.balance <= 0)) continue;
     payments.push({ id: "card:" + card.account_id + ":" + date, name: card.name, date,
       account_id: config?.funding_account_id && active.has(config.funding_account_id) ? config.funding_account_id : null,
-      amount, source: "card", date_estimated: true,
+      amount, source: "card", date_estimated: card.due_date_estimated !== false,
       amount_source: amount == null ? null : basis === "minimum" ? "recorded_minimum" : "recorded_statement" });
   }
   payments.sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));

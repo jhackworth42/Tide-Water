@@ -131,14 +131,27 @@ export function normalizeTrade(row: Row, today: string): Row | null {
   };
 }
 
+function liabilityOf(row: Row) {
+  const nested = row.liabilities && typeof row.liabilities === "object" ? row.liabilities as Row : null;
+  const credit = nested?.credit && typeof nested.credit === "object" ? nested.credit as Row : null;
+  return credit ?? nested ?? row;
+}
+
 export function normalizeAccount(row: Row): Row {
   const institution = institutionName(row);
   const account_name = text(row.account_name) ?? text(row.name) ?? text(row.official_name);
   const account_type = accountTypeOf(row);
+  const liability = liabilityOf(row);
+  const due = text(liability.next_payment_due_date) ?? text(row.next_payment_due_date);
+  const minimum = num(liability.minimum_payment_amount) ?? num(liability.minimum_payment) ?? num(row.minimum_payment);
+  const statement = num(liability.last_statement_balance) ?? num(liability.statement_balance) ?? num(row.statement_balance);
   return {
     ...row,
     ...(institution ? { institution } : {}),
     ...(account_name ? { account_name } : {}),
     ...(account_type ? { account_type } : {}),
+    ...(due ? { next_payment_due_date: due.slice(0, 10) } : {}),
+    ...(minimum != null ? { minimum_payment: minimum } : {}),
+    ...(statement != null ? { statement_balance: statement } : {}),
   };
 }

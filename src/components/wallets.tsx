@@ -278,19 +278,12 @@ export function WalletStrip() {
   const [syncing, syncAll] = useSyncAll();
   if (!data) return null;
   const { items } = data;
-  const last = items.reduce((m, w) => ((w.last_synced_at ?? "") > m ? w.last_synced_at! : m), "");
   const troubled = items.filter((w) => w.last_sync_status === "error" || w.last_sync_status === "partial").length;
   return (
     <section aria-label="Crypto wallets" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border bg-surface px-4 py-3 text-sm">
       <WalletMinimal className="size-4.5 shrink-0 text-muted" aria-hidden />
       <p className="min-w-0 flex-1 basis-48">
-        {items.length === 0 ? <>Track a crypto wallet <span className="text-muted">by pasting its address</span></> : (
-          <>
-            {money(data.total_value)} in {plural(items.length, "wallet")}
-            <span className="mt-0.5 block text-muted sm:mt-0 sm:inline">{last ? <><span className="hidden sm:inline">, </span><span className="sm:hidden">Last synced </span><span className="hidden sm:inline">last synced </span><span className="whitespace-nowrap">{when(last)}</span></> : "Not synced yet"}</span>
-            {troubled > 0 && <Link href="/settings?tab=wallets" className="ml-2 text-warn hover:underline">{troubled === 1 ? "1 needs a look" : `${troubled} need a look`}</Link>}
-          </>
-        )}
+        {items.length === 0 ? "No wallets" : <>{money(data.total_value)} · {plural(items.length, "wallet")}{troubled > 0 && <Link href="/settings?tab=wallets" className="ml-2 text-warn hover:underline">{troubled} to check</Link>}</>}
       </p>
       <div className="flex gap-2">
         {items.length === 0 ? <Button size="sm" onClick={() => setAdding(true)}><Plus className="size-3.5" /> Add wallet</Button> : (

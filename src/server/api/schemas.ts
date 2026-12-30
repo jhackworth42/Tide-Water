@@ -68,6 +68,7 @@ const profile = {
   minimum_payment: optional(cents),
   statement_day: optional(z.number().int().min(1).max(31)),
   due_day: optional(z.number().int().min(1).max(31)),
+  next_payment_due_date: optional(date).describe("Issuer payment due date, YYYY-MM-DD. Used instead of the estimated due day."),
   include_in_net_worth: z.boolean().optional(),
   notes: optional(text(2000)),
 };

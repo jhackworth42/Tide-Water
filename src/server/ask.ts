@@ -280,7 +280,7 @@ export async function ask(question: string): Promise<Answer> {
     return reply("net_worth", `Your net worth is ${money0(n.net_worth)}: ${money0(n.assets)} in assets less ${money0(n.liabilities)} owed. That is ${move(n.change)} over three months.`, {
       rows: n.groups.map((g) => ({ label: { cash: "Cash", credit: "Credit cards", investment: "Investments", crypto: "Crypto", loan: "Loans", property: "Property" }[g.kind], value: money0(g.liability ? -g.total : g.total), hint: `${signed0(g.change_30d)} in 30 days` })),
       chart: n.points.filter((_, i) => i % 7 === 0).map((x) => ({ label: formatShort(x.date), value: x.net })),
-      link: { label: "Open accounts", href: "/accounts" },
+      link: { label: "Open accounts", href: "/" },
     });
   }
 
@@ -323,7 +323,7 @@ export async function ask(question: string): Promise<Answer> {
         : `You ${debt || /card/.test(q) ? "owe" : "have"} ${money(total)} across ${list.length} ${list.length === 1 ? "account" : "accounts"}.`, {
       understood: { account: account?.name },
       rows: list.map((a) => ({ label: a.name, value: money(a.balance), hint: a.institution ?? undefined, href: `/accounts/${a.account_id}` })),
-      link: account && !debt ? { label: `Open ${account.name}`, href: `/accounts/${account.account_id}` } : { label: "Open accounts", href: "/accounts" },
+      link: account && !debt ? { label: `Open ${account.name}`, href: `/accounts/${account.account_id}` } : { label: "Open accounts", href: "/" },
     });
   }
 

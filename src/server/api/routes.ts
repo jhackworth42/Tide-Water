@@ -349,6 +349,12 @@ route({ method: "PATCH", path: "/card-offers/{offer_id}", tag: "Card offers", su
 
 /* ---- investments ---- */
 
+route({ method: "GET", path: "/investments/period", tag: "Investments", summary: "Period profit and loss from daily prices when they exist",
+  query: z.object({ period: z.enum(["1D", "7D", "1M", "6M", "YTD", "ALL"]).optional(), account_id: s.id.optional() }),
+  handler: ({ query }) => import("../period-pnl").then((m) => m.getPeriodPnl(query.period ?? "1M", query.account_id)) });
+route({ method: "GET", path: "/investments/open-lots", tag: "Investments", summary: "Open lots for one holding",
+  query: z.object({ asset: s.id.optional(), account_id: s.id.optional() }),
+  handler: ({ query }) => query.asset ? import("../period-pnl").then((m) => m.openLots(query.asset!, query.account_id)) : Promise.resolve({ asset: null, price: null, items: [], covered: false }) });
 route({ method: "GET", path: "/investments", tag: "Investments", summary: "Portfolio value, gains and allocation",
   query: z.object({ range: s.range.optional(), account_id: s.id.optional(), benchmark: z.enum(["SPY", "VOO", "VTI", "VXUS", "BND", "EEM", "QQQ", "VNQ", "EFA", "BTC", "ETH"]).optional() }),
   handler: ({ query }) => investments.getPortfolio(query.range ?? "6M", { account_id: query.account_id, benchmark: query.benchmark }) });

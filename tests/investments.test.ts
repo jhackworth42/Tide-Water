@@ -44,7 +44,7 @@ test("holdings report a share of the portfolio balance", async () => {
   const items = (await call("GET", "/holdings")).body.items;
   const vti = items.find((h: { asset: string }) => h.asset === "VTI");
   expect(vti.portfolio_weight).toBeCloseTo(800 / 1700, 4);
-  expect(vti.sector).toBe("US total market");
+  expect(vti.sector).toBe("Broad market");
 });
 
 test("securities consolidate positions and leave missing buy history unlabeled as trades", async () => {

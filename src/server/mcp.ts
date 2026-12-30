@@ -98,10 +98,10 @@ tool({ name: "list_recurring", title: "Recurring",
     const r = await listRecurrings(a.status ?? "active");
     return { ...r, upcoming: upcomingFrom(r.items, a.upcoming_days ?? 30) };
   } });
-tool({ name: "list_bank_alerts", title: "Payment Watch",
+tool({ name: "list_bank_alerts", title: "Upcoming card payments",
   description: "Upcoming cash bills and card payments against recorded bank balances. Card due dates are estimated from the stored due day. Does not send notifications.",
   input: z.object({}), run: () => getBankAlerts() });
-tool({ name: "update_bank_alert_settings", title: "Payment Watch settings",
+tool({ name: "update_bank_alert_settings", title: "Upcoming card payment settings",
   description: "Save the checking buffer, transfer lead in business days, or which bank account funds a card.",
   input: z.object({
     buffer: z.number().min(0).max(100000).optional(),

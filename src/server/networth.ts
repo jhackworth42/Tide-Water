@@ -12,6 +12,11 @@ export type NetWorthPoint = { date: string; net: number; assets: number; liabili
  */
 export async function balanceSeries(range: Range, kinds?: Kind[]) {
   const today = await getToday();
+  return balanceSeriesFrom(rangeStart(range, today), kinds, today);
+}
+
+export async function balanceSeriesFrom(wanted: string | null, kinds?: Kind[], asOf?: string) {
+  const today = asOf ?? await getToday();
   const listed = await listAccounts({ include_inactive: true });
   const accounts = listed.filter(
     (a) => (!kinds || kinds.includes(a.kind)) && (a.include_in_net_worth || isHyperliquid(a)),
@@ -24,8 +29,8 @@ export async function balanceSeries(range: Range, kinds?: Kind[]) {
     )
   ).filter((r) => byId.has(r.account_id));
   const first = rows[0]?.balance_date ?? today;
-  const wanted = rangeStart(range, today) ?? first;
-  const start = wanted < first ? first : wanted;
+  const from = wanted ?? first;
+  const start = from < first ? first : from;
 
   const span = diffDays(start, today);
   const step = span > 400 ? 7 : span > 200 ? 3 : 1;

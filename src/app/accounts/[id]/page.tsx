@@ -59,7 +59,7 @@ export default function AccountPage() {
 
   return (
     <>
-      <Link href="/accounts" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-text"><ArrowLeft className="size-4" /> Accounts</Link>
+      <Link href="/" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-text"><ArrowLeft className="size-4" /> Home</Link>
       <PageHead title={a.name} sub={[a.institution, a.active ? null : "Closed"].filter(Boolean).join(", ")}>
         <Button onClick={() => setEditing(true)}><Pencil className="size-3.5" /> Edit</Button>
       </PageHead>
@@ -145,7 +145,7 @@ export default function AccountPage() {
         <div className="mt-5 flex justify-end gap-2">
           <Button tone="quiet" onClick={() => setDeleting(false)}>Keep it</Button>
           <Button tone="danger" onClick={async () => {
-            router.push("/accounts");
+            router.push("/");
             await send("DELETE", `/accounts/${encodeURIComponent(id)}`, undefined, "Account deleted");
           }}>Delete everything</Button>
         </div>

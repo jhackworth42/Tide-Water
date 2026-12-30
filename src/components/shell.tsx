@@ -10,7 +10,7 @@ import { CommandPalette } from "./command-palette";
 import { NAV } from "./nav";
 import { Button, cn, Empty, IconButton, Modal } from "./ui";
 
-const TABS = [NAV[0], NAV[1], NAV[2], NAV[4]];
+const TABS = ["/", "/transactions", "/investments", "/budgets"].map((href) => NAV.find((item) => item.href === href)!);
 
 const active = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
 

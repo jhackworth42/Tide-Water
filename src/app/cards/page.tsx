@@ -34,7 +34,7 @@ export default function CardsPage() {
         <Button tone="accent" disabled={cards.items.length === 0} onClick={() => setAdding(true)}><Plus className="size-4" /> Add credit</Button>
       </PageHead>
       {cards.items.length === 0 ? (
-        <Card><Empty title="No credit cards yet" action={<Link href="/accounts" className="text-sm font-medium text-accent hover:underline">Go to accounts</Link>}>Add a credit card account to track its limit, due dates and perks.</Empty></Card>
+        <Card><Empty title="No credit cards yet" action={<Link href="/" className="text-sm font-medium text-accent hover:underline">Go to Home</Link>}>Add a credit card account to track its limit, due dates and perks.</Empty></Card>
       ) : (
         <>
           <Card>

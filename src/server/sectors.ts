@@ -14,8 +14,9 @@ const SECTORS: Record<string, string> = {
   LIN: "Materials", SHW: "Materials",
   NEE: "Utilities", DUK: "Utilities",
   PLD: "Real estate", AMT: "Real estate",
-  VOO: "US large cap", SPY: "US large cap", IVV: "US large cap", VTI: "US total market", ITOT: "US total market",
-  QQQ: "US large cap", VUG: "US growth", VTV: "US value",
+  VOO: "US large cap", SPY: "US large cap", IVV: "US large cap",
+  VTI: "Broad market", SCHB: "Broad market", ITOT: "Broad market", SPTM: "Broad market",
+  QQQ: "Tech-heavy index", QQQM: "Tech-heavy index", VUG: "US growth", VTV: "US value",
   VXUS: "International", IXUS: "International", EFA: "International", VEA: "International", EEM: "Emerging markets", VWO: "Emerging markets",
   BND: "Bonds", AGG: "Bonds", VBTLX: "Bonds", BNDX: "Bonds",
   VNQ: "Real estate",
@@ -25,7 +26,7 @@ const SECTORS: Record<string, string> = {
 export function sectorFor(asset: string, assetClass: string) {
   const key = asset.toUpperCase().replace(/-USD$/, "").replace(/-PERP$/, "");
   if (SECTORS[key]) return SECTORS[key];
-  if (assetClass === "Crypto" || assetClass === "Perps") return "Crypto";
+  if (assetClass === "Crypto" || assetClass === "Perps" || assetClass === "Cryptocurrency") return "Crypto";
   if (assetClass === "Bonds") return "Bonds";
   if (assetClass === "Cash") return "Cash";
   if (assetClass === "Funds" || assetClass === "ETFs") return "Diversified funds";

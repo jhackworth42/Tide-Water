@@ -35,8 +35,12 @@ export type Account = {
   minimum_payment: number | null;
   statement_day: number | null;
   due_day: number | null;
+  /** Issuer due date when a liabilities feed stored one. */
+  next_payment_due_date: string | null;
   next_statement_date: string | null;
   next_due_date: string | null;
+  /** True when next_due_date was projected from due_day. */
+  due_date_estimated: boolean;
   include_in_net_worth: boolean;
   notes: string | null;
 };
@@ -57,7 +61,7 @@ const SELECT = `
   select a.account_id, a.institution, a.account_name, a.account_type, a.last4, a.source,
     coalesce(a.active, true) as active,
     p.kind, p.nickname, p.credit_limit, p.apr, p.annual_fee, p.statement_balance, p.minimum_payment,
-    p.statement_day, p.due_day, coalesce(p.include_in_net_worth, true) as include_in_net_worth, p.notes,
+    p.statement_day, p.due_day, p.next_payment_due_date, coalesce(p.include_in_net_worth, true) as include_in_net_worth, p.notes,
     b.balance, b.balance_date, b.source as balance_source, prev.balance as prev_balance
   from accounts a
   left join account_profiles p on p.account_id = a.account_id
@@ -85,7 +89,10 @@ function shape({ prev_balance, ...r }: Row, today: string): Account {
     change_30d: prev_balance == null ? 0 : round2(sign * (balance - prev_balance)),
     utilization: kind === "credit" && r.credit_limit ? balance / r.credit_limit : null,
     next_statement_date: r.statement_day ? nextDayOfMonth(today, r.statement_day) : null,
-    next_due_date: r.due_day ? nextDayOfMonth(today, r.due_day) : null,
+    next_due_date: r.next_payment_due_date && r.next_payment_due_date >= today
+      ? r.next_payment_due_date
+      : r.due_day ? nextDayOfMonth(today, r.due_day) : null,
+    due_date_estimated: !(r.next_payment_due_date && r.next_payment_due_date >= today) && r.due_day != null,
   };
 }
 
@@ -132,7 +139,7 @@ export async function getAccount(id: string) {
 const LEDGER_FIELDS = ["institution", "account_name", "account_type", "last4", "active"] as const;
 export const PROFILE_FIELDS = [
   "kind", "nickname", "credit_limit", "apr", "annual_fee", "statement_balance", "minimum_payment",
-  "statement_day", "due_day", "include_in_net_worth", "notes",
+  "statement_day", "due_day", "next_payment_due_date", "include_in_net_worth", "notes",
 ] as const;
 
 export type AccountInput = Partial<
