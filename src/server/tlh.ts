@@ -116,6 +116,44 @@ export function reconstructLots(trades: TlhTrade[], method: TlhMethod, asOf: str
   return [...books.values()].flat().filter((lot) => lot.quantity > 1e-8);
 }
 
+/** Marginal tax effect of harvesting. An offset already used by realized losses is not credited to the harvest. */
+export function harvestSavings(input: {
+  realized: number;
+  harvestSt: number;
+  harvestLt: number;
+  stRate: number;
+  ltRate: number;
+  stateRate: number;
+}) {
+  let gainLeft = Math.max(0, input.realized);
+  let st = input.harvestSt;
+  let lt = input.harvestLt;
+  let saved = 0;
+  const stGain = Math.min(st, gainLeft);
+  saved += stGain * (input.stRate + input.stateRate);
+  st -= stGain;
+  gainLeft -= stGain;
+  const ltGain = Math.min(lt, gainLeft);
+  saved += ltGain * (input.ltRate + input.stateRate);
+  lt -= ltGain;
+
+  const existingLoss = Math.max(0, -input.realized);
+  let room = Math.max(0, 3000 - Math.min(3000, existingLoss));
+  const stOffset = Math.min(st, room);
+  saved += stOffset * (input.stRate + input.stateRate);
+  st -= stOffset;
+  room -= stOffset;
+  const ltOffset = Math.min(lt, room);
+  saved += ltOffset * (input.ltRate + input.stateRate);
+  lt -= ltOffset;
+
+  return {
+    estimated_tax_saved_this_year: round2(saved),
+    carryforward_added: round2(st + lt),
+    offset_already_used: existingLoss >= 3000,
+  };
+}
+
 export function washSaleBuys(trades: TlhTrade[], asset: string, asOf: string) {
   const start = addDays(asOf, -30);
   return trades.filter((trade) => trade.side === "buy" && trade.asset.toUpperCase() === asset.toUpperCase() && trade.date >= start && trade.date <= asOf);
@@ -184,7 +222,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
   const partialAccounts = new Set<string>();
   for (const position of positions) {
     const account = byId.get(position.account_id);
-    if (!account || !isTaxableAccount(account)) continue;
+    if (!account || !account.include_in_net_worth || !isTaxableAccount(account)) continue;
     const asset = position.asset.toUpperCase();
     const mine = reconstructed.filter((lot) => lot.account_id === position.account_id && lot.asset === asset);
     const qty = mine.reduce((sum, lot) => sum + lot.quantity, 0);
@@ -242,7 +280,10 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
 
   const yearStart = `${asOf.slice(0, 4)}-01-01`;
   let realized = 0;
-  const sales = trades.filter((trade) => trade.side === "sell" && trade.date >= yearStart && trade.date <= asOf && isTaxableAccount(byId.get(trade.account_id) ?? {}));
+  const sales = trades.filter((trade) => {
+    const account = byId.get(trade.account_id);
+    return trade.side === "sell" && trade.date >= yearStart && trade.date <= asOf && Boolean(account?.include_in_net_worth) && isTaxableAccount(account ?? {});
+  });
   for (const sale of sales) {
     const prior = trades.filter((trade) => trade.date < sale.date || (trade.date === sale.date && trade.id < sale.id));
     const open = reconstructLots(prior, method, sale.date).filter((lot) => lot.account_id === sale.account_id && lot.asset === sale.asset.toUpperCase());
@@ -286,13 +327,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
 
   const harvestSt = round2(detailed.filter((lot) => lot.term === "short" || lot.term === "unknown").reduce((sum, lot) => sum + Math.max(0, -(lot.gain ?? 0)), 0));
   const harvestLt = round2(detailed.filter((lot) => lot.term === "long").reduce((sum, lot) => sum + Math.max(0, -(lot.gain ?? 0)), 0));
-  const netSt = round2(harvestSt - Math.max(0, realized));
-  const usableSt = Math.max(0, netSt);
-  const usableLt = Math.max(0, harvestLt + Math.min(0, netSt));
-  const ordinary = Math.min(3000, usableSt + usableLt);
-  const stUsed = Math.min(ordinary, usableSt);
-  const ltUsed = ordinary - stUsed;
-  const taxSaved = round2(stUsed * (stRate + stateRate) + ltUsed * (ltRate + stateRate));
+  const savings = harvestSavings({ realized, harvestSt, harvestLt, stRate, ltRate, stateRate });
 
   return {
     as_of: asOf,
@@ -305,8 +340,11 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
     realized_ytd: realized,
     harvestable_short_term: harvestSt,
     harvestable_long_term: harvestLt,
-    ordinary_offset: ordinary,
-    estimated_tax_saved: taxSaved,
+    ordinary_offset: Math.min(3000, Math.max(0, -realized)),
+    estimated_tax_saved: savings.estimated_tax_saved_this_year,
+    estimated_tax_saved_this_year: savings.estimated_tax_saved_this_year,
+    carryforward_added: savings.carryforward_added,
+    offset_already_used: savings.offset_already_used,
     partial_accounts: [...partialAccounts],
     candidates: detailed,
     lots,

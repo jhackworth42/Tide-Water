@@ -22,7 +22,9 @@ export function TaxHarvestCard() {
         <div>
           <h2 className="text-sm font-semibold">Tax-loss harvest</h2>
           <p className="mt-1 text-2xl font-semibold tracking-tight">{money(data.harvestable_short_term + data.harvestable_long_term)}</p>
-          <p className="text-sm text-muted">Saved {money(data.estimated_tax_saved)} · estimate, not tax advice</p>
+          <p className="text-sm text-muted">This year {money(data.estimated_tax_saved_this_year)} · carryforward {money(data.carryforward_added)}</p>
+          <p className="text-sm text-muted">estimate, not tax advice</p>
+          {data.offset_already_used && <p className="text-sm text-muted">Already past the $3k offset — extra losses carry forward</p>}
         </div>
         <label className="text-[13px] text-muted">
           As of

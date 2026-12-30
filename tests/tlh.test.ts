@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { holdingPeriod, reconstructLots, washSaleBuys, type TlhTrade } from "@/server/tlh";
+import { harvestSavings, holdingPeriod, reconstructLots, washSaleBuys, type TlhTrade } from "@/server/tlh";
 import { call } from "./helpers";
 
 const buy = (id: string, date: string, qty: number, cost: number, account = "tax"): TlhTrade => ({
@@ -39,4 +39,26 @@ test("aggregate basis is used when trade lots do not cover the position", async 
   expect(harvest.lots[0]).toMatchObject({ asset: "VTI", basis_source: "aggregate", confidence: "low" });
   expect(harvest.lots[0].gain).toBeLessThan(0);
   expect(harvest.partial_accounts).toContain("Taxable");
+});
+
+test("accounts left out of net worth are left out of harvest lots", async () => {
+  await call("POST", "/data/clear-sample", {});
+  await call("POST", "/accounts", { account_id: "hyperliquid:0x6f65", account_name: "Hyperliquid 0x6f65", kind: "crypto", balance: 1000 });
+  await call("POST", "/accounts", { account_id: "wallet_d0412f357b788c2d", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", kind: "crypto", balance: 1000 });
+  await call("PATCH", "/accounts/wallet_d0412f357b788c2d", { include_in_net_worth: false });
+  await call("POST", "/sync/positions", { source: "test", rows: [
+    { account_id: "hyperliquid:0x6f65", snapshot_date: "2026-12-30", asset: "BTC", quantity: 1, price: 100, value_usd: 100, cost_basis_usd: 1000000 },
+    { account_id: "wallet_d0412f357b788c2d", snapshot_date: "2026-12-30", asset: "UBTC", quantity: 1, price: 100, value_usd: 100, cost_basis_usd: 1000000 },
+  ] });
+  const harvest = (await call("GET", "/tax/harvest?as_of=2026-12-30")).body;
+  expect(harvest.lots.some((lot: { account_id: string }) => lot.account_id === "wallet_d0412f357b788c2d")).toBe(false);
+  expect(harvest.candidates.some((lot: { account_id: string }) => lot.account_id === "wallet_d0412f357b788c2d")).toBe(false);
+  expect(harvest.lots.some((lot: { account_id: string; asset: string }) => lot.account_id === "hyperliquid:0x6f65" && lot.asset === "BTC")).toBe(true);
+});
+
+test("harvesting saves nothing this year once realized losses already pass the $3,000 offset", () => {
+  const savings = harvestSavings({ realized: -3624.16, harvestSt: 5000, harvestLt: 0, stRate: 0.35, ltRate: 0.15, stateRate: 0.0495 });
+  expect(savings.estimated_tax_saved_this_year).toBe(0);
+  expect(savings.carryforward_added).toBe(5000);
+  expect(savings.offset_already_used).toBe(true);
 });
