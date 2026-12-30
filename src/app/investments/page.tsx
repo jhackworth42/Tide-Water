@@ -169,15 +169,26 @@ function Lots({ asset, accountId }: { asset: string; accountId: string | null })
   const { data } = useApi<Awaited<ReturnType<typeof openLots>>>(`/investments/open-lots${qs({ asset, account_id: accountId ?? undefined })}`);
   if (!data) return <p className="px-4 pb-3 text-sm text-muted">Loading…</p>;
   if (!data.covered) return <p className="px-4 pb-3 text-sm text-muted">No lots</p>;
+  const losses = data.items.filter((lot) => (lot.gain ?? 0) < 0);
+  const gains = data.items.filter((lot) => (lot.gain ?? 0) >= 0);
   return (
-    <ul className="px-4 pb-3 text-sm">
-      {data.items.map((lot, i) => (
-        <li key={`${lot.date}-${i}`} className="flex justify-between gap-3 py-1 text-muted">
-          <span>{lot.date ? formatShort(lot.date) : "–"} · {quantity(lot.quantity)}</span>
-          <span>{lot.gain == null ? money(lot.cost_basis) : signed(lot.gain)}</span>
-        </li>
+    <div className="px-4 pb-3 text-sm">
+      {data.summary && <p className="pb-2 text-[13px] text-muted">{data.summary}</p>}
+      {[losses, gains].map((group, index) => group.length > 0 && (
+        <ul key={index}>
+          {group.map((lot, i) => (
+            <li key={`${lot.date}-${lot.label}-${i}`} className="flex justify-between gap-3 py-1 text-muted">
+              <span>
+                {lot.label ?? (lot.date ? formatShort(lot.date) : "–")} · {quantity(lot.quantity)}
+                {lot.estimated ? " · estimated" : ""}
+                {lot.average != null ? ` · ${money(lot.average)}` : ""}
+              </span>
+              <span className={gainTone(lot.gain)}>{lot.basis_unknown ? "basis unknown" : lot.gain == null ? money(lot.cost_basis) : signed(lot.gain)}</span>
+            </li>
+          ))}
+        </ul>
       ))}
-    </ul>
+    </div>
   );
 }
 

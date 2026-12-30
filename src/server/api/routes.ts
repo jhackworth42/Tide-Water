@@ -352,6 +352,9 @@ route({ method: "PATCH", path: "/card-offers/{offer_id}", tag: "Card offers", su
 route({ method: "GET", path: "/investments/period", tag: "Investments", summary: "Period profit and loss from daily prices when they exist",
   query: z.object({ period: z.enum(["1D", "7D", "1M", "6M", "YTD", "ALL"]).optional(), account_id: s.id.optional() }),
   handler: ({ query }) => import("../period-pnl").then((m) => m.getPeriodPnl(query.period ?? "1M", query.account_id)) });
+route({ method: "POST", path: "/investments/lots/import", tag: "Investments", summary: "Import Fidelity lot exports or Robinhood activity",
+  body: z.object({ csv: z.string().min(1).max(2_000_000), account_id: s.id, filename: z.string().max(200).optional() }),
+  handler: ({ body }) => import("../lot-import").then((m) => m.importLotCsv(body)) });
 route({ method: "GET", path: "/investments/open-lots", tag: "Investments", summary: "Open lots for one holding",
   query: z.object({ asset: s.id.optional(), account_id: s.id.optional() }),
   handler: ({ query }) => query.asset ? import("../period-pnl").then((m) => m.openLots(query.asset!, query.account_id)) : Promise.resolve({ asset: null, price: null, items: [], covered: false }) });

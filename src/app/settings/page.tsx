@@ -7,7 +7,7 @@ import { snippets } from "@/components/snippets";
 import { Wallets } from "@/components/wallets";
 import { Badge, Button, Card, CardHead, cn, Empty, Field, IconButton, Input, Loading, Modal, PageHead, Segmented, Select, Switch, TableCard, td, th } from "@/components/ui";
 import { copy, send, useApi } from "@/lib/api";
-import { useQuery, useSettings, type DataStatus } from "@/lib/hooks";
+import { useAccounts, useQuery, useSettings, type DataStatus } from "@/lib/hooks";
 
 const TABS = [{ value: "general", label: "General" }, { value: "connections", label: "Connections" }, { value: "wallets", label: "Wallets" }, { value: "api", label: "API and MCP" }, { value: "sync", label: "Sync" }, { value: "data", label: "Data" }] as const;
 type Tab = (typeof TABS)[number]["value"];
@@ -216,6 +216,10 @@ function Data() {
       </Card>
       <Card><CardHead title="Import a CSV" /><CsvImport /></Card>
       <Card>
+        <CardHead title="Import lots" sub="Fidelity unrealized gain/loss or open lots, or a Robinhood activity CSV. Earlier buys replace the estimated residual lot." />
+        <LotImport />
+      </Card>
+      <Card>
         <CardHead title="Export" sub="Ledger tables keep the same columns as your DuckDB file." />
         <div className="flex flex-wrap gap-2">
           {EXPORTS.map(([path, label]) => (
@@ -240,5 +244,28 @@ function Data() {
         </form>
       </Modal>
     </>
+  );
+}
+
+function LotImport() {
+  const accounts = useAccounts().filter((account) => account.kind === "investment" || account.kind === "crypto");
+  const [accountId, setAccountId] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <Select aria-label="Account" value={accountId} onChange={(e) => setAccountId(e.target.value)} className="max-w-xs">
+        <option value="">Account</option>
+        {accounts.map((account) => <option key={account.account_id} value={account.account_id}>{account.name}</option>)}
+      </Select>
+      <Input type="file" accept=".csv,text/csv" aria-label="Lot CSV" disabled={!accountId || busy} onChange={async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file || !accountId) return;
+        setBusy(true);
+        const csv = await file.text();
+        await send("POST", "/investments/lots/import", { csv, account_id: accountId, filename: file.name }, "Lots imported");
+        setBusy(false);
+      }} />
+    </div>
   );
 }

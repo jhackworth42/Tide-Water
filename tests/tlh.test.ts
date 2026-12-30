@@ -1,4 +1,7 @@
 import { expect, test } from "vitest";
+import { parseLotCsv } from "@/server/lot-import";
+import { residualLot } from "@/server/residual-lot";
+import { washSaleUntil } from "@/server/tlh-wash";
 import { harvestSavings, holdingPeriod, reconstructLots, washSaleBuys, type TlhTrade } from "@/server/tlh";
 import { call } from "./helpers";
 
@@ -36,7 +39,7 @@ test("aggregate basis is used when trade lots do not cover the position", async 
   ] });
   const harvest = (await call("GET", "/tax/harvest?as_of=2026-12-30")).body;
   expect(harvest.disclaimer).toBe("estimate, not tax advice");
-  expect(harvest.lots[0]).toMatchObject({ asset: "VTI", basis_source: "aggregate", confidence: "low" });
+  expect(harvest.lots[0]).toMatchObject({ asset: "VTI", basis_source: "aggregate", confidence: "low", label: "before history" });
   expect(harvest.lots[0].gain).toBeLessThan(0);
   expect(harvest.partial_accounts).toContain("Taxable");
 });
@@ -61,4 +64,42 @@ test("harvesting saves nothing this year once realized losses already pass the $
   expect(savings.estimated_tax_saved_this_year).toBe(0);
   expect(savings.carryforward_added).toBe(5000);
   expect(savings.offset_already_used).toBe(true);
+});
+
+test("a residual lot fills shares bought before trade history", () => {
+  const residual = residualLot(45.362, 12185.62, [{ quantity: 25.362, cost: 7990.54 }]);
+  expect(residual?.quantity).toBeCloseTo(20, 5);
+  expect(residual?.cost).toBeCloseTo(4195.08, 2);
+  expect(residual?.average).toBeCloseTo(209.754, 2);
+  expect(residualLot(10, 100, [{ quantity: 4, cost: 140 }])?.basis_unknown).toBe(true);
+});
+
+test("a buy on Dec 15 washes a loss sale through Jan 14", () => {
+  expect(washSaleUntil([{ date: "2026-12-15" }])).toBe("2027-01-14");
+});
+
+test("Fidelity lots and Robinhood buys parse from CSV", () => {
+  const fidelity = parseLotCsv("Date acquired,Quantity,Cost basis\nNov-25-2025,1.5,400\n", "fid", "GOOGL - View open lots.csv");
+  expect(fidelity.lots[0]).toMatchObject({ asset: "GOOGL", acquired: "2025-11-25", quantity: 1.5, cost: 400 });
+  const robinhood = parseLotCsv("Activity Date,Instrument,Trans Code,Quantity,Price,Amount\n11/25/2025,GOOGL,Buy,1.5,$200,($300)\n", "rh");
+  expect(robinhood.trades[0]).toMatchObject({ asset: "GOOGL", side: "buy", quantity: 1.5, trade_date: "2025-11-25" });
+});
+
+test("a position that is up can still have harvestable losing lots", async () => {
+  await call("POST", "/accounts", { account_id: "fidelity", account_name: "Fidelity Individual", kind: "investment", balance: 13162 });
+  await call("POST", "/sync/positions", { source: "test", rows: [
+    { account_id: "fidelity", snapshot_date: "2026-12-30", asset: "GOOGL", quantity: 45.362, price: 290.16, value_usd: 13162.24, cost_basis_usd: 12185.62 },
+  ] });
+  await call("POST", "/sync/trades", { source: "test", rows: [
+    { trade_key: "g-loss", account_id: "fidelity", trade_date: "2025-11-25", asset: "GOOGL", side: "buy", quantity: 25.362, price: 900, notional_usd: 22825.8 },
+    { trade_key: "g-wash", account_id: "fidelity", trade_date: "2026-12-15", asset: "GOOGL", side: "buy", quantity: 0.1, price: 290, notional_usd: 29 },
+  ] });
+  const lots = (await call("GET", "/investments/open-lots?asset=GOOGL&account_id=fidelity")).body;
+  expect(lots.items.some((lot: { estimated: boolean; quantity: number }) => lot.estimated && Math.abs(lot.quantity - 19.9) < 0.01)).toBe(true);
+  expect(lots.quantity).toBeCloseTo(45.362, 3);
+  const harvest = (await call("GET", "/tax/harvest?as_of=2026-12-30")).body;
+  const googl = harvest.candidates.filter((lot: { asset: string; account_id: string }) => lot.asset === "GOOGL" && lot.account_id === "fidelity");
+  expect(googl.some((lot: { basis_source: string; gain: number }) => lot.basis_source === "lots" && lot.gain < 0)).toBe(true);
+  expect(googl.some((lot: { wash_sale_until: string | null }) => lot.wash_sale_until === "2027-01-14")).toBe(true);
+  expect(harvest.lots.filter((lot: { asset: string; account_id: string }) => lot.asset === "GOOGL" && lot.account_id === "fidelity").length).toBeGreaterThan(1);
 });

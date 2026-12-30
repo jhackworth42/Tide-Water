@@ -2,6 +2,8 @@ import { investPeriodStart, pricePnl, type InvestPeriod, type PnlQuality } from 
 import { addDays } from "@/lib/dates";
 import { sql } from "./db";
 import { getHoldings } from "./investments";
+import { importedLots } from "./lot-import";
+import { beforeHistoryLabel, lotSummary, residualLot } from "./residual-lot";
 import { balanceSeriesFrom } from "./networth";
 import { closeOn, historicalCloses, mapPool } from "./prices";
 import { getToday, round2 } from "./settings";
@@ -146,18 +148,52 @@ export async function openLots(asset: string, accountId?: string) {
     }
     books.set(key, book);
   }
-  const holdings = await getHoldings({ ...(accountId ? { account_id: accountId } : {}) });
-  const price = holdings.find((h) => h.asset.toUpperCase() === asset.toUpperCase())?.price ?? null;
-  const items = [...books.values()].flat().filter((lot) => lot.qty > 1e-8).map((lot) => {
-    const value = price == null ? null : round2(lot.qty * price);
-    return {
-      date: lot.date,
-      account_name: lot.account,
-      quantity: lot.qty,
-      cost_basis: round2(lot.cost),
-      value,
-      gain: value == null ? null : round2(value - lot.cost),
-    };
-  });
-  return { asset: asset.toUpperCase(), price, items, covered: items.length > 0 };
+  const holdings = (await getHoldings({ ...(accountId ? { account_id: accountId } : {}) }))
+    .filter((holding) => holding.asset.toUpperCase() === asset.toUpperCase());
+  const price = holdings.find((holding) => holding.price != null)?.price ?? null;
+  const items = [];
+  for (const holding of holdings) {
+    const imported = holding.account_id ? await importedLots(holding.account_id, asset) : [];
+    const importedQty = imported.reduce((sum, lot) => sum + lot.quantity, 0);
+    const useImport = imported.length > 0 && holding.quantity != null && Math.abs(importedQty - holding.quantity) / holding.quantity < 0.02;
+    const known = useImport
+      ? imported.map((lot) => ({ date: lot.acquired, account_name: holding.account_name, quantity: lot.quantity, cost: lot.cost ?? 0, estimated: false, label: null as string | null }))
+      : (books.get(holding.account_id ?? "") ?? []).filter((lot) => lot.qty > 1e-8).map((lot) => ({
+        date: lot.date, account_name: lot.account, quantity: lot.qty, cost: lot.cost, estimated: false, label: null as string | null,
+      }));
+    const historyStart = known.map((lot) => lot.date).filter((date): date is string => Boolean(date)).sort()[0] ?? null;
+    const residual = useImport ? null : residualLot(holding.quantity ?? 0, holding.cost_basis, known.map((lot) => ({ quantity: lot.quantity, cost: lot.cost })));
+    const rows = residual
+      ? [...known, { date: null, account_name: holding.account_name, quantity: residual.quantity, cost: residual.cost ?? 0, estimated: true, label: beforeHistoryLabel(historyStart), basis_unknown: residual.basis_unknown, average: residual.average }]
+      : known;
+    for (const lot of rows) {
+      const basisUnknown = "basis_unknown" in lot && lot.basis_unknown;
+      const value = price == null ? null : round2(lot.quantity * price);
+      items.push({
+        date: lot.date,
+        label: lot.label,
+        account_name: lot.account_name,
+        quantity: lot.quantity,
+        cost_basis: basisUnknown ? null : round2(lot.cost),
+        average: lot.quantity ? (basisUnknown ? null : lot.cost / lot.quantity) : null,
+        value,
+        gain: value == null || basisUnknown ? null : round2(value - lot.cost),
+        estimated: lot.estimated,
+        basis_unknown: Boolean(basisUnknown),
+      });
+    }
+  }
+  items.sort((a, b) => (a.gain ?? 0) - (b.gain ?? 0));
+  const recent = items.filter((lot) => !lot.estimated);
+  const earlier = items.find((lot) => lot.estimated) ?? null;
+  return {
+    asset: asset.toUpperCase(),
+    price,
+    items,
+    covered: items.length > 0,
+    summary: lotSummary(recent, earlier),
+    quantity: items.reduce((sum, lot) => sum + lot.quantity, 0),
+    cost_basis: items.some((lot) => lot.cost_basis == null) ? null : round2(items.reduce((sum, lot) => sum + (lot.cost_basis ?? 0), 0)),
+    gain: items.some((lot) => lot.gain == null) ? null : round2(items.reduce((sum, lot) => sum + (lot.gain ?? 0), 0)),
+  };
 }

@@ -2,6 +2,9 @@ import { addDays, diffDays } from "@/lib/dates";
 import { listAccounts } from "./accounts";
 import { sql } from "./db";
 import { closeOn, historicalCloses, mapPool } from "./prices";
+import { importedLots } from "./lot-import";
+import { beforeHistoryLabel, residualLot } from "./residual-lot";
+import { washSaleUntil } from "./tlh-wash";
 import { getToday, round2 } from "./settings";
 
 export const TLH_METHODS = ["fifo", "hifo", "specific"] as const;
@@ -156,8 +159,10 @@ export function harvestSavings(input: {
 
 export function washSaleBuys(trades: TlhTrade[], asset: string, asOf: string) {
   const start = addDays(asOf, -30);
-  return trades.filter((trade) => trade.side === "buy" && trade.asset.toUpperCase() === asset.toUpperCase() && trade.date >= start && trade.date <= asOf);
+  const end = addDays(asOf, 30);
+  return trades.filter((trade) => trade.side === "buy" && trade.asset.toUpperCase() === asset.toUpperCase() && trade.date >= start && trade.date <= end);
 }
+
 
 export type HarvestOptions = {
   asOf?: string;
@@ -187,7 +192,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
     `select trade_key, account_id, asset, trade_date::text as trade_date, side, quantity, notional_usd, price, fee, raw_type
      from trades where not coalesce(excluded, false) and not coalesce(is_cash_sweep, false) and trade_date <= $1
      order by trade_date, trade_key`,
-    [asOf],
+    [addDays(asOf, 30)],
   );
   const trades: TlhTrade[] = tradeRows.flatMap((row) => {
     if (!row.account_id || !row.asset || !row.trade_date || !row.quantity) return [];
@@ -207,7 +212,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
     [asOf],
   );
 
-  const reconstructed = reconstructLots(trades, method, asOf);
+  const reconstructed = reconstructLots(trades.filter((trade) => trade.date <= asOf), method, asOf);
   const symbols = [...new Set([...reconstructed.map((lot) => lot.asset), ...positions.map((row) => row.asset.toUpperCase())])];
   const prices = new Map<string, number>();
   await mapPool(symbols, 4, async (symbol) => {
@@ -224,37 +229,16 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
     const account = byId.get(position.account_id);
     if (!account || !account.include_in_net_worth || !isTaxableAccount(account)) continue;
     const asset = position.asset.toUpperCase();
-    const mine = reconstructed.filter((lot) => lot.account_id === position.account_id && lot.asset === asset);
-    const qty = mine.reduce((sum, lot) => sum + lot.quantity, 0);
+    const imported = await importedLots(position.account_id, asset);
+    const importedQty = imported.reduce((sum, lot) => sum + lot.quantity, 0);
     const held = position.quantity ?? 0;
+    const useImport = imported.length > 0 && held > 0 && Math.abs(importedQty - held) / held < 0.02;
+    const mine = useImport
+      ? imported.map((lot, index) => ({ id: `${position.account_id}|${asset}|import|${index}`, account_id: position.account_id, asset, acquired: lot.acquired ?? asOf, quantity: lot.quantity, cost: lot.cost ?? 0 }))
+      : reconstructed.filter((lot) => lot.account_id === position.account_id && lot.asset === asset);
     const price = prices.get(asset) ?? (asOf === today ? position.price : null);
-    const covered = mine.length > 0 && held > 0 && Math.abs(qty - held) / held < 0.02;
-    if (!covered) {
-      partialAccounts.add(account.name);
-      if (position.cost_basis_usd == null || price == null || !(held > 0)) continue;
-      const value = round2(held * price);
-      lots.push({
-        id: `${position.account_id}|${asset}|aggregate`,
-        account_id: position.account_id,
-        account_name: account.name,
-        asset,
-        acquired: null,
-        quantity: held,
-        cost: position.cost_basis_usd,
-        price,
-        value,
-        gain: round2(value - position.cost_basis_usd),
-        gain_pct: position.cost_basis_usd ? (value - position.cost_basis_usd) / position.cost_basis_usd : null,
-        term: "unknown" as const,
-        days_held: null,
-        days_to_long_term: null,
-        basis_source: "aggregate" as const,
-        confidence: "low" as const,
-      });
-      continue;
-    }
+    if (price == null || !(held > 0)) continue;
     for (const lot of mine) {
-      if (price == null) continue;
       const value = round2(lot.quantity * price);
       const period = holdingPeriod(lot.acquired, asOf);
       lots.push({
@@ -263,6 +247,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
         account_name: account.name,
         asset,
         acquired: lot.acquired,
+        label: null as string | null,
         quantity: lot.quantity,
         cost: round2(lot.cost),
         price,
@@ -274,6 +259,31 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
         days_to_long_term: period.days_to_long_term,
         basis_source: "lots" as const,
         confidence: "high" as const,
+      });
+    }
+    const residual = useImport ? null : residualLot(held, position.cost_basis_usd, mine);
+    if (residual) {
+      partialAccounts.add(account.name);
+      const historyStart = mine.map((lot) => lot.acquired).sort()[0] ?? null;
+      const value = round2(residual.quantity * price);
+      lots.push({
+        id: `${position.account_id}|${asset}|before-history`,
+        account_id: position.account_id,
+        account_name: account.name,
+        asset,
+        acquired: null,
+        label: beforeHistoryLabel(historyStart),
+        quantity: residual.quantity,
+        cost: residual.cost ?? 0,
+        price,
+        value,
+        gain: residual.basis_unknown || residual.cost == null ? null : round2(value - residual.cost),
+        gain_pct: residual.cost ? (value - residual.cost) / residual.cost : null,
+        term: "unknown" as const,
+        days_held: null,
+        days_to_long_term: null,
+        basis_source: "aggregate" as const,
+        confidence: "low" as const,
       });
     }
   }
@@ -300,20 +310,29 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
   }
   realized = round2(realized);
 
+  const losingByPosition = new Map<string, number>();
+  for (const lot of lots) {
+    if (lot.gain == null || lot.gain >= 0) continue;
+    const key = `${lot.account_id}|${lot.asset}`;
+    losingByPosition.set(key, (losingByPosition.get(key) ?? 0) + -lot.gain);
+  }
   const candidates = lots.filter((lot) => {
     if (lot.gain == null || lot.gain >= 0) return false;
     const loss = -lot.gain;
     const pct = lot.cost ? loss / lot.cost : 0;
-    return loss >= thresholdUsd || pct >= thresholdPct;
+    const group = losingByPosition.get(`${lot.account_id}|${lot.asset}`) ?? 0;
+    return loss >= thresholdUsd || pct >= thresholdPct || group >= thresholdUsd;
   }).sort((a, b) => (a.gain ?? 0) - (b.gain ?? 0));
 
   const detailed = candidates.map((lot) => {
     const crypto = CRYPTO.test(lot.asset);
     const buys = crypto && !cryptoWash ? [] : washSaleBuys(trades, lot.asset, asOf);
+    const washUntil = washSaleUntil(buys);
     const similar = SIMILAR_INDEX[lot.asset] ?? [];
     return {
       ...lot,
       wash_sale: buys.length > 0,
+      wash_sale_until: washUntil,
       wash_sale_buys: buys.map((buy) => ({
         account_id: buy.account_id,
         account_name: byId.get(buy.account_id)?.name ?? buy.account_id,
@@ -337,6 +356,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
     crypto_wash_sale_rule: cryptoWash,
     crypto_note: cryptoWash ? "Crypto wash-sale checks are on." : "Crypto wash-sale checks are off. The rules may change.",
     coverage: COVERAGE,
+    specific_shares_note: "Selling specific lots requires choosing specific shares at the broker. Fidelity's default is FIFO.",
     realized_ytd: realized,
     harvestable_short_term: harvestSt,
     harvestable_long_term: harvestLt,

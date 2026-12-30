@@ -13,7 +13,17 @@ export function TaxHarvestCard() {
   const [open, setOpen] = useState<string | null>(null);
   const { data } = useApi<Harvest>(`/tax/harvest${qs({ as_of: asOf || undefined })}`);
   if (!data) return null;
-  const top = data.candidates.slice(0, 5);
+  const grouped = new Map<string, typeof data.candidates>();
+  for (const row of data.candidates) {
+    const key = `${row.account_id}|${row.asset}`;
+    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+  }
+  const top = [...grouped.values()].map((rows) => ({
+    id: `${rows[0].account_id}|${rows[0].asset}`,
+    asset: rows[0].asset,
+    gain: rows.reduce((sum, row) => sum + (row.gain ?? 0), 0),
+    rows,
+  })).sort((a, b) => a.gain - b.gain).slice(0, 5);
   const max = Math.max(1, ...top.map((row) => Math.abs(row.gain ?? 0)));
   const aggregate = data.candidates.some((row) => row.basis_source === "aggregate");
   return (
@@ -43,18 +53,20 @@ export function TaxHarvestCard() {
               </span>
               <span className="text-right text-bad">{signed(row.gain ?? 0)}</span>
             </button>
-            {open === row.id && (
-              <p className="pb-2 text-[13px] text-muted">
-                {row.term === "unknown" ? "Term unknown" : row.term === "long" ? "Long-term" : `Short-term · ${row.days_to_long_term} days to long-term`}
-                {row.wash_sale ? " · Wash sale" : ""}
-                {row.basis_source === "aggregate" ? " · Aggregate basis" : ""}
-                {row.replacement ? ` · ${row.replacement.note}` : ""}
+            {open === row.id && row.rows.map((lot) => (
+              <p key={lot.id} className="pb-2 text-[13px] text-muted">
+                {lot.label ?? lot.acquired ?? "Lot"} · {lot.term === "unknown" ? "Term unknown" : lot.term === "long" ? "Long-term" : `Short-term · ${lot.days_to_long_term} days to long-term`}
+                {lot.wash_sale ? ` · Wash sale through ${lot.wash_sale_until}` : ""}
+                {lot.basis_source === "aggregate" ? " · Estimated" : ""}
+                {lot.replacement ? ` · ${lot.replacement.note}` : ""}
+                {" · "}{signed(lot.gain ?? 0)}
               </p>
-            )}
+            ))}
           </li>
         ))}
       </ul>
       <p className={cn("mt-2 text-[13px] text-muted")}>{data.crypto_note}</p>
+      <p className="mt-1 text-[13px] text-muted">{data.specific_shares_note}</p>
     </section>
   );
 }
