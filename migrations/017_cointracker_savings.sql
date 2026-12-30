@@ -1,4 +1,4 @@
--- Correct the CoinTracker seed if 016 already stored the earlier $200 estimate.
+-- Insert the CoinTracker seed only when that row is missing. An existing row, including one edited through the API, stays as it is.
 insert into grok_savings (entry_id, entry_date, action, annual_value_usd, one_time_value_usd, basis, status, type, category, replaced_by_tidewater)
 values (
   'grok_cointracker_20261230',
@@ -12,11 +12,4 @@ values (
   'subscription',
   true
 )
-on conflict (entry_id) do update set
-  annual_value_usd = excluded.annual_value_usd,
-  basis = excluded.basis,
-  action = excluded.action,
-  type = excluded.type,
-  category = excluded.category,
-  replaced_by_tidewater = excluded.replaced_by_tidewater,
-  updated_at = now();
+on conflict (entry_id) do nothing;

@@ -47,16 +47,22 @@ test("savings entries can be created, confirmed, and totaled by type", async () 
   expect(mcpUpdate.body.result.structuredContent.one_time_value_usd).toBe(30);
 });
 
-test("the CoinTracker seed correction updates a row that is already stored", async () => {
-  await call("GET", "/grok-savings");
-  await sql(
-    `update grok_savings set annual_value_usd = 200, basis = 'CoinTracker subscription at about $200 a year' where entry_id = 'grok_cointracker_20261230'`,
-  );
+test("savings seeds leave a row that was edited through the API", async () => {
+  const edited = await call("PATCH", "/grok-savings/grok_cointracker_20261230", {
+    annual_value_usd: 140,
+    replaced_by_tidewater: false,
+  });
+  expect(edited.status).toBe(200);
+  const seed = await readFile("migrations/016_grok_savings.sql", "utf8");
+  await sql(seed.slice(seed.indexOf("insert into grok_savings")));
   await sql(await readFile("migrations/017_cointracker_savings.sql", "utf8"));
   const listed = await call("GET", "/grok-savings");
   expect(listed.body.items.find((item: { entry_id: string }) => item.entry_id === "grok_cointracker_20261230")).toMatchObject({
-    annual_value_usd: 280,
-    basis: "Charged 2x $140 on Amex Plat 3005 on Dec 30, 2025; Prime auto-renews Dec 30, 2026",
+    annual_value_usd: 140,
+    replaced_by_tidewater: false,
   });
-  expect(listed.body.replaced_apps.annual_run_rate).toBe(375);
+  await call("PATCH", "/grok-savings/grok_cointracker_20261230", {
+    annual_value_usd: 280,
+    replaced_by_tidewater: true,
+  });
 });
