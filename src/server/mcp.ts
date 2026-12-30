@@ -275,6 +275,28 @@ tool({ name: "list_card_offers", title: "Card offers",
   description: "Card offers, redeemed matches, and offers at merchants from the last 90 days.",
   input: z.object({ status: z.enum(["available", "added", "redeemed", "expired"]).optional() }),
   run: ({ status }) => listCardOffers(status) });
+tool({ name: "list_grok_savings", title: "Grok savings",
+  description: "Running tally of money saved or earned by acting on a suggestion, with one-time total, annual run-rate, month, and year-to-date.",
+  input: z.object({}),
+  run: () => import("./grok-savings").then((m) => m.listGrokSavings()) });
+tool({ name: "create_grok_savings", title: "Add Grok savings", write: true,
+  description: "Record an action that was actually taken. Type is subscription, yield, refund, tax, or spending. Status is estimate or confirmed.",
+  input: z.object({
+    date: s.date, action: z.string().min(1).max(500), annual_value_usd: z.number().optional(), one_time_value_usd: z.number().optional(),
+    basis: z.string().min(1).max(1000), status: z.enum(["estimate", "confirmed"]).optional(),
+    type: z.enum(["subscription", "yield", "refund", "tax", "spending"]),
+    category: z.string().max(80).nullable().optional(), replaced_by_tidewater: z.boolean().optional(),
+  }),
+  run: (a) => import("./grok-savings").then((m) => m.createGrokSavings(a)) });
+tool({ name: "update_grok_savings", title: "Update Grok savings", write: true,
+  description: "Change a savings entry, including flipping an estimate to confirmed with the real number.",
+  input: z.object({
+    entry_id: z.string(), date: s.date.optional(), action: z.string().min(1).max(500).optional(),
+    annual_value_usd: z.number().optional(), one_time_value_usd: z.number().optional(), basis: z.string().min(1).max(1000).optional(),
+    status: z.enum(["estimate", "confirmed"]).optional(), type: z.enum(["subscription", "yield", "refund", "tax", "spending"]).optional(),
+    category: z.string().max(80).nullable().optional(), replaced_by_tidewater: z.boolean().optional(),
+  }),
+  run: ({ entry_id, ...body }) => import("./grok-savings").then((m) => m.updateGrokSavings(entry_id, body)) });
 tool({ name: "update_card_offer", title: "Update card offer", write: true,
   description: "Mark a card offer enrolled, redeemed, or expired.",
   input: z.object({

@@ -418,6 +418,35 @@ route({ method: "GET", path: "/counterfactual", tag: "Investments",
     benchmark: z.enum(securities.COMPARE).optional(),
   }),
   handler: ({ query }) => securities.getCounterfactual(query.benchmark ?? "SPY", query.period ?? "2026", query.account_id) });
+route({ method: "GET", path: "/grok-savings", tag: "Savings", summary: "Money saved or earned by acting on a suggestion",
+  description: "Headline is one-time total plus annual run-rate. Month value adds this month's one-time amounts and one twelfth of the annual run-rate. Year-to-date prorates each annual amount from the action date or January 1. by_type splits that headline by subscription, yield, refund, tax, and spending. replaced_apps sums subscription entries flagged replaced_by_tidewater.",
+  handler: () => import("../grok-savings").then((m) => m.listGrokSavings()) });
+route({ method: "POST", path: "/grok-savings", tag: "Savings", summary: "Add a savings entry",
+  body: z.object({
+    date: s.date,
+    action: z.string().trim().min(1).max(500),
+    annual_value_usd: z.number().optional(),
+    one_time_value_usd: z.number().optional(),
+    basis: z.string().trim().min(1).max(1000),
+    status: z.enum(["estimate", "confirmed"]).optional(),
+    type: z.enum(["subscription", "yield", "refund", "tax", "spending"]),
+    category: z.string().max(80).nullable().optional(),
+    replaced_by_tidewater: z.boolean().optional(),
+  }),
+  handler: ({ body }) => import("../grok-savings").then((m) => m.createGrokSavings(body)) });
+route({ method: "PATCH", path: "/grok-savings/{entry_id}", tag: "Savings", summary: "Update a savings entry",
+  body: z.object({
+    date: s.date.optional(),
+    action: z.string().trim().min(1).max(500).optional(),
+    annual_value_usd: z.number().optional(),
+    one_time_value_usd: z.number().optional(),
+    basis: z.string().trim().min(1).max(1000).optional(),
+    status: z.enum(["estimate", "confirmed"]).optional(),
+    type: z.enum(["subscription", "yield", "refund", "tax", "spending"]).optional(),
+    category: z.string().max(80).nullable().optional(),
+    replaced_by_tidewater: z.boolean().optional(),
+  }),
+  handler: ({ params, body }) => import("../grok-savings").then((m) => m.updateGrokSavings(params.entry_id, body)) });
 route({ method: "GET", path: "/goals", tag: "Goals", summary: "Savings goals and progress", handler: () => goals.listGoals() });
 route({ method: "POST", path: "/goals", tag: "Goals", summary: "Create a savings goal",
   body: z.object({

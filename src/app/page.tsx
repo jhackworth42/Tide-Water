@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { AccountModal } from "@/components/account-form";
 import { ByAssetView, EmptyHoldings } from "@/components/by-asset";
+import { GrokSavingsCard } from "@/components/grok-savings";
 import { AreaChart, PALETTE, StackBar } from "@/components/charts";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
 import { UpcomingPayments } from "@/components/upcoming-payments";
@@ -67,6 +68,7 @@ function Home() {
         )}
       </section>
       <div className="mt-4"><UpcomingPayments /></div>
+      <GrokSavingsCard />
       <div className="mt-6 space-y-5">
         <Segmented label="Holdings view" value={view} onChange={setView} options={[{ value: "account", label: "By account" }, { value: "asset", label: "By asset" }]} />
         {view === "asset" && <ByAssetView />}
