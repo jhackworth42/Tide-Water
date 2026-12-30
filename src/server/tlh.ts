@@ -229,6 +229,7 @@ export async function getTaxHarvest(opts: HarvestOptions = {}) {
     const account = byId.get(position.account_id);
     if (!account || !account.include_in_net_worth || !isTaxableAccount(account)) continue;
     const asset = position.asset.toUpperCase();
+    if (asset === "UNRECONCILED") continue;
     const imported = await importedLots(position.account_id, asset);
     const importedQty = imported.reduce((sum, lot) => sum + lot.quantity, 0);
     const held = position.quantity ?? 0;

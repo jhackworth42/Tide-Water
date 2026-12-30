@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { authorize } from "../auth";
 import { ApiError } from "../errors";
+import { restoreRetiredAccounts } from "../holdings-repair";
 import { ensureSeeded } from "../seed";
 import { ensureHyperliquidDedupe } from "../trade-dedupe";
 import { openapi } from "./openapi";
@@ -29,6 +30,15 @@ function match(method: string, path: string): { route: Route; params: Record<str
   } catch {
     throw new ApiError(400, "bad_request", "The path is not valid");
   }
+}
+
+async function readForm(request: Request) {
+  const form = await request.formData();
+  const file = form.get("file");
+  if (!(file instanceof File)) throw new ApiError(400, "invalid_request", "Send the CSV in the file field");
+  if (file.size > 25_000_000) throw new ApiError(413, "too_large", "Send at most 25 MB");
+  const prefix = form.get("wallet_prefix");
+  return { csv: await file.text(), wallet_prefix: typeof prefix === "string" && prefix.trim() ? prefix : "Coinbase,Kraken" };
 }
 
 export async function readJson(request: Request): Promise<unknown> {
@@ -67,8 +77,9 @@ export async function handleApi(request: Request): Promise<Response> {
     const { route, params } = match(request.method, path);
     const caller = await authorize(request);
     const query = route.query ? route.query.parse(Object.fromEntries(url.searchParams)) : {};
-    const body = route.body ? route.body.parse(await readJson(request)) : {};
+    const body = route.form ? await readForm(request) : route.body ? route.body.parse(await readJson(request)) : {};
     await ensureSeeded();
+    await restoreRetiredAccounts();
     await ensureHyperliquidDedupe();
     const result = await route.handler({ query, body, params, caller } as never);
     if (route.csv) {

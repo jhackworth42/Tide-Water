@@ -177,6 +177,11 @@ const list = (items: string[]) => new Intl.ListFormat("en-US").format(items);
 
 export type SyncResult = { wallet: Wallet; positions: number; trades_added: number };
 
+/** A read that collapses a balance which had value yesterday is stale, not a real empty wallet. */
+export function dropsKnownBalance(prior: number, next: number) {
+  return prior > 50 && next < prior * 0.05;
+}
+
 export async function syncWallet(id: string): Promise<SyncResult> {
   const w = await find(id);
   const signal = AbortSignal.timeout(WALLET_TIME);
@@ -226,6 +231,18 @@ export async function syncWallet(id: string): Promise<SyncResult> {
   // A wallet that was emptied still needs a row for today, or the last positions would stay the newest.
   if (rows.length === 0) rows.push({ asset: NATIVE[w.kind], name: "Nothing held", places: [], quantity: 0, price: null, value: 0, cost: null });
   const today = await getToday();
+  const nextValue = round2(rows.reduce((sum, r) => sum + round2(r.value ?? 0), 0));
+  const [prior] = await sql<{ balance: number }>(
+    "select balance from balance_history where account_id = $1 and balance_date < $2 order by balance_date desc limit 1",
+    [id, today],
+  );
+  if (prior && dropsKnownBalance(prior.balance, nextValue)) {
+    await sql(
+      "update wallets set last_sync_status = 'partial', last_sync_error = $2 where id = $1",
+      [id, "Stale: this read would drop a balance that had value yesterday. The last balance is kept."],
+    );
+    return { wallet: await getWallet(id), positions: 0, trades_added: 0 };
+  }
   const person = { account_id: id, account_name: accountName(w), institution: w.kind === "hyperliquid" ? "Hyperliquid" : `${WALLET_KIND_LABEL[w.kind]} wallet` };
   const status = problems.length ? "partial" : "ok";
 

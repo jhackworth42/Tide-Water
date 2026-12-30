@@ -41,6 +41,7 @@ export type Route = {
   query?: z.ZodType;
   body?: z.ZodType;
   csv?: boolean;
+  form?: boolean;
   handler: (args: Args<never, never>) => Promise<unknown>;
 };
 
@@ -352,6 +353,10 @@ route({ method: "PATCH", path: "/card-offers/{offer_id}", tag: "Card offers", su
 route({ method: "GET", path: "/investments/period", tag: "Investments", summary: "Period profit and loss from daily prices when they exist",
   query: z.object({ period: z.enum(["1D", "7D", "1M", "6M", "YTD", "ALL"]).optional(), account_id: s.id.optional() }),
   handler: ({ query }) => import("../period-pnl").then((m) => m.getPeriodPnl(query.period ?? "1M", query.account_id)) });
+route({ method: "POST", path: "/import/cointracker", tag: "Investments", summary: "Import a CoinTracker transaction export",
+  description: "Multipart field file. Optional wallet_prefix, default Coinbase,Kraken. Rebuilds open lots and holdings. Safe to re-run.",
+  form: true,
+  handler: ({ body }) => import("../cointracker").then((m) => m.importCointracker(body as { csv: string; wallet_prefix: string })) });
 route({ method: "POST", path: "/investments/lots/import", tag: "Investments", summary: "Import Fidelity lot exports or Robinhood activity",
   body: z.object({ csv: z.string().min(1).max(2_000_000), account_id: s.id, filename: z.string().max(200).optional() }),
   handler: ({ body }) => import("../lot-import").then((m) => m.importLotCsv(body)) });

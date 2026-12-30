@@ -46,7 +46,7 @@ test("aggregate basis is used when trade lots do not cover the position", async 
 
 test("accounts left out of net worth are left out of harvest lots", async () => {
   await call("POST", "/data/clear-sample", {});
-  await call("POST", "/accounts", { account_id: "hyperliquid:0x6f65", account_name: "Hyperliquid 0x6f65", kind: "crypto", balance: 1000 });
+  await call("POST", "/accounts", { account_id: "hyperliquid:0x6f65", account_name: "Hyperliquid 0x6f65…099d", kind: "crypto", balance: 1000 });
   await call("POST", "/accounts", { account_id: "wallet_d0412f357b788c2d", account_name: "Hyperliquid — Hyperliquid 0x6f65…099d", kind: "crypto", balance: 1000 });
   await call("PATCH", "/accounts/wallet_d0412f357b788c2d", { include_in_net_worth: false });
   await call("POST", "/sync/positions", { source: "test", rows: [
