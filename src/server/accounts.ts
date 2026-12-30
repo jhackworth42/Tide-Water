@@ -1,4 +1,5 @@
 import { addDays, nextDayOfMonth } from "@/lib/dates";
+import { listOverrides, newerPlaidDates, overrideWins } from "./balance-overrides";
 import { sql, withTx, type Query } from "./db";
 import { badRequest, notFound } from "./errors";
 import { isHyperliquid, uncountedHyperliquidAccountIds } from "./holdings-view";
@@ -120,6 +121,16 @@ async function reconcileHyperliquid<T extends Account>(accounts: T[]) {
 export async function listAccounts(opts: { kind?: Kind; include_inactive?: boolean; since?: string } = {}): Promise<Account[]> {
   const today = await getToday();
   const rows = await sql<Row>(`${SELECT} order by a.institution nulls last, a.account_name`, [opts.since ?? addDays(today, -30)]);
+  const overrides = new Map((await listOverrides()).map((row) => [row.account_id, row]));
+  const newer = await newerPlaidDates();
+  for (const row of rows) {
+    const override = overrides.get(row.account_id);
+    if (override && overrideWins(override, newer.get(row.account_id), today)) {
+      row.balance = override.balance;
+      row.balance_date = override.as_of;
+      row.balance_source = "override";
+    }
+  }
   const reconciled = await reconcileHyperliquid(rows.map((r) => shape(r, today)));
   return reconciled
     .filter((a) => (opts.include_inactive || a.active) && (!opts.kind || a.kind === opts.kind))
@@ -133,6 +144,11 @@ export async function getAccount(id: string) {
     "select balance_date as date, balance from balance_history where account_id = $1 order by balance_date",
     [id],
   );
+  if (account.balance_source === "override" && account.balance_date) {
+    const last = history.at(-1);
+    if (!last || last.date < account.balance_date) history.push({ date: account.balance_date, balance: account.balance });
+    else if (last.date === account.balance_date) last.balance = account.balance;
+  }
   return { ...account, history };
 }
 
@@ -217,7 +233,7 @@ export async function deleteAccounts(q: Query, ids: string[]) {
   // saving, so the rows that sync adds are deleted too.
   await q("delete from wallets where id = any($1::text[])", [ids]);
   for (const table of [
-    "transactions", "balance_history", "positions_snapshots", "trades", "cash_flows", "card_credits",
+    "transactions", "balance_history", "balance_overrides", "positions_snapshots", "trades", "cash_flows", "card_credits",
     "category_rules", "accounts",
   ]) {
     await q(`delete from ${table} where account_id = any($1::varchar[])`, [ids]);

@@ -119,6 +119,13 @@ route({ method: "PATCH", path: "/accounts/{account_id}", tag: "Accounts", summar
 route({ method: "DELETE", path: "/accounts/{account_id}", tag: "Accounts",
   summary: "Delete an account and everything recorded against it",
   handler: ({ params }) => accounts.deleteAccount(params.account_id) });
+route({ method: "POST", path: "/accounts/{account_id}/balance-override", tag: "Accounts", summary: "Set a manual balance override",
+  description: "The override wins over the stored balance until a Plaid balance dated after as_of arrives.",
+  body: z.object({ balance: z.number(), as_of: s.date, note: z.string().max(500).nullable().optional() }),
+  handler: async ({ params, body }) => {
+    const override = await import("../balance-overrides").then((m) => m.setBalanceOverride(params.account_id, body));
+    return { override, account: await accounts.getAccount(params.account_id) };
+  } });
 
 /* ---- crypto wallets ---- */
 

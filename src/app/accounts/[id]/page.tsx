@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { AccountModal } from "@/components/account-form";
+import { StaleBadge } from "@/components/stale-badge";
 import { AreaChart } from "@/components/charts";
 import { CreditList } from "@/components/credits";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
@@ -69,6 +70,7 @@ export default function AccountPage() {
             <div>
               <p className="text-sm text-muted">{owed ? "Owed" : "Balance"}{point && ` on ${formatFull(point.date)}`}</p>
               <p className="text-3xl font-semibold tracking-tight">{money(value)}</p>
+              <div className="mt-1"><StaleBadge date={a.balance_date} /></div>
               {points.length > 1 && (
                 <p className={cn("mt-1 text-sm font-medium", change === 0 ? "text-muted" : change > 0 === owed ? "text-bad" : "text-good")}>
                   {signed(change)} <span className="font-normal text-muted">since {formatShort(points[0].date)}</span>

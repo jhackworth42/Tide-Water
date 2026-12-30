@@ -1,5 +1,6 @@
 import { addDays, diffDays, rangeStart, type Range } from "@/lib/dates";
 import { isLiability, KINDS, listAccounts, type Kind } from "./accounts";
+import { listOverrides, newerPlaidDates, overrideWins } from "./balance-overrides";
 import { isHyperliquid, uncountedHyperliquidAccountIds } from "./holdings-view";
 import { sql } from "./db";
 import { getToday, round2 } from "./settings";
@@ -36,10 +37,15 @@ export async function balanceSeriesFrom(wanted: string | null, kinds?: Kind[], a
   const step = span > 400 ? 7 : span > 200 ? 3 : 1;
   const last = new Map<string, number>();
   const points: NetWorthPoint[] = [];
+  const overrides = (await listOverrides()).filter((row) => byId.has(row.account_id));
+  const newer = await newerPlaidDates();
   let i = 0;
   // Steps back from today so the newest point is always today's.
   for (let date = addDays(today, -Math.floor(span / step) * step); date <= today; date = addDays(date, step)) {
     for (; i < rows.length && rows[i].balance_date <= date; i++) last.set(rows[i].account_id, rows[i].balance);
+    for (const override of overrides) {
+      if (overrideWins(override, newer.get(override.account_id), date)) last.set(override.account_id, override.balance);
+    }
     const skipped = uncountedHyperliquidAccountIds(accounts, (id) => last.has(id) ? last.get(id)! : null);
     let assets = 0;
     let liabilities = 0;

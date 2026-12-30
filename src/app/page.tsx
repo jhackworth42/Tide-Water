@@ -7,6 +7,7 @@ import { Suspense, useState } from "react";
 import { AccountModal } from "@/components/account-form";
 import { ByAssetView, EmptyHoldings } from "@/components/by-asset";
 import { GrokSavingsCard } from "@/components/grok-savings";
+import { StaleBadge } from "@/components/stale-badge";
 import { AreaChart, PALETTE, StackBar } from "@/components/charts";
 import { TransactionModal, TransactionRow } from "@/components/transaction";
 import { UpcomingPayments } from "@/components/upcoming-payments";
@@ -115,7 +116,10 @@ function AccountAccordion({ account, open, onToggle, onTxn }: { account: Account
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-raised/50">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{account.name}</span>
-          <span className="block truncate text-[13px] text-muted">{[account.institution, account.last4 && `••${account.last4}`].filter(Boolean).join(" · ")}</span>
+          <span className="flex min-w-0 items-center gap-2 text-[13px] text-muted">
+            <span className="truncate">{[account.institution, account.last4 && `••${account.last4}`].filter(Boolean).join(" · ")}</span>
+            <StaleBadge date={account.balance_date} />
+          </span>
         </span>
         <span className="text-sm font-medium">{money(account.balance)}</span>
         <ChevronDown className={cn("size-4 text-muted transition-transform", open && "rotate-180")} />

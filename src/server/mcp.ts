@@ -275,6 +275,13 @@ tool({ name: "list_card_offers", title: "Card offers",
   description: "Card offers, redeemed matches, and offers at merchants from the last 90 days.",
   input: z.object({ status: z.enum(["available", "added", "redeemed", "expired"]).optional() }),
   run: ({ status }) => listCardOffers(status) });
+tool({ name: "set_balance_override", title: "Balance override", write: true,
+  description: "Set a manual balance for an account. It wins over the stored balance until a Plaid sync dated after as_of arrives.",
+  input: z.object({ account_id: s.id, balance: z.number(), as_of: s.date, note: z.string().max(500).nullable().optional() }),
+  run: async ({ account_id, ...body }) => {
+    const override = await import("./balance-overrides").then((m) => m.setBalanceOverride(account_id, body));
+    return { override, account: await listAccounts({ include_inactive: true }).then((items) => items.find((item) => item.account_id === account_id)) };
+  } });
 tool({ name: "list_grok_savings", title: "Grok savings",
   description: "Running tally of money saved or earned by acting on a suggestion, with one-time total, annual run-rate, month, and year-to-date.",
   input: z.object({}),
