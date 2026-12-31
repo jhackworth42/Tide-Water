@@ -70,8 +70,20 @@ const FROM = `from transactions t
 const COLUMNS = `t.transaction_id, t.account_id, coalesce(p.nickname, a.account_name) as account_name, a.institution,
   a.last4, t.txn_date, t.merchant, t.merchant_raw, t.amount, t.currency, t.status, t.category_id,
   c.name as category_name, t.category_source, t.tags, t.notes, t.reviewed, t.excluded, t.recurring_id, t.source,
-  case when capital_destination(t.merchant, t.merchant_raw, t.transaction_id) is not null then 'transfer'
-    else coalesce(c.kind, case when t.amount < 0 then 'expense' else 'income' end) end as category_kind,
+  case
+    when capital_destination(t.merchant, t.merchant_raw, t.transaction_id) is not null then 'transfer'
+    when flow_class(t.merchant, t.merchant_raw) = 'card_payment' then 'transfer'
+    when flow_class(t.merchant, t.merchant_raw) = 'internal' and (
+      lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%internet transfer%'
+      or coalesce(c.kind, '') = 'transfer'
+      or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%transfer%'
+      or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%deposit%'
+      or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%withdrawal%'
+      or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%xfer%'
+    ) then 'transfer'
+    when flow_class(t.merchant, t.merchant_raw) in ('variant', 'deposit') then 'income'
+    else coalesce(c.kind, case when t.amount < 0 then 'expense' else 'income' end)
+  end as category_kind,
   coalesce((select json_agg(json_build_object('split_id', s.split_id, 'category_id', s.category_id,
     'amount', s.amount, 'notes', s.notes) order by s.position)
     from transaction_splits s where s.transaction_id = t.transaction_id), '[]'::json) as splits`;
@@ -140,23 +152,57 @@ function orderBy(sort: string | undefined) {
   return `order by ${keys.join(", ")}, t.txn_date desc, t.transaction_id`;
 }
 
+/** Kind and category checks stay off the joined query. Joining accounts first makes the lines view rescan for every row. */
+async function narrowLines(f: TransactionFilter): Promise<TransactionFilter & { line_ids?: string[] }> {
+  if (!f.kind && !f.category_id?.length) return f;
+  const params: unknown[] = [];
+  const parts: string[] = [];
+  if (f.kind) {
+    params.push(f.kind);
+    parts.push(`exists (select 1 from transaction_lines l where l.transaction_id = t.transaction_id and l.line_kind = $${params.length})`);
+  }
+  if (f.category_id?.length) {
+    const ids = f.category_id.filter((c) => c !== "none");
+    params.push(ids);
+    const none = f.category_id.includes("none")
+      ? "or (t.category_id is null and not exists (select 1 from transaction_splits s where s.transaction_id = t.transaction_id))"
+      : "";
+    parts.push(`(exists (select 1 from transaction_lines l where l.transaction_id = t.transaction_id and l.category_id = any($${params.length}::text[])) ${none})`);
+  }
+  const rows = await sql<{ transaction_id: string }>(
+    `select t.transaction_id from transactions t where ${parts.join(" and ")}`,
+    params,
+  );
+  return { ...f, kind: undefined, category_id: undefined, line_ids: rows.map((row) => row.transaction_id) };
+}
+
 export async function listTransactions(f: TransactionFilter = {}) {
-  const w = where(f);
+  const narrowed = await narrowLines(f);
+  const w = where(narrowed);
+  if (narrowed.line_ids) {
+    w.params.push(narrowed.line_ids);
+    w.clause = w.clause ? `${w.clause} and t.transaction_id = any($${w.params.length}::varchar[])` : `where t.transaction_id = any($${w.params.length}::varchar[])`;
+  }
   const limit = f.limit ?? 100;
   const offset = f.offset ?? 0;
-  const [items, [stats]] = await Promise.all([
-    sql<Transaction>(`select ${COLUMNS} ${FROM} ${w.clause} ${orderBy(f.sort)} limit ${limit} offset ${offset}`, w.params),
-    sql<{ total: number; money_in: number; money_out: number; spending_out: number }>(
-      `select count(*) as total, coalesce(sum(t.amount) filter (where t.amount > 0), 0) as money_in,
-         coalesce(-sum(t.amount) filter (where t.amount < 0), 0) as money_out,
-         coalesce((select -sum(l.amount) from transaction_lines l
-           where l.transaction_id in (select t.transaction_id ${FROM} ${w.clause})
-             and l.line_kind = 'expense' and not l.excluded), 0) as spending_out
-         ${FROM} ${w.clause}`,
-      w.params,
-    ),
-  ]);
-  return { items, ...stats, limit, offset };
+  if (narrowed.line_ids && narrowed.line_ids.length === 0) {
+    return { items: [], total: 0, money_in: 0, money_out: 0, spending_out: 0, limit, offset };
+  }
+  const items = await sql<Transaction>(`select ${COLUMNS} ${FROM} ${w.clause} ${orderBy(f.sort)} limit ${limit} offset ${offset}`, w.params);
+  const [stats] = await sql<{ total: number; money_in: number; money_out: number }>(
+    `select count(*) as total, coalesce(sum(t.amount) filter (where t.amount > 0), 0) as money_in,
+       coalesce(-sum(t.amount) filter (where t.amount < 0), 0) as money_out
+       ${FROM} ${w.clause}`,
+    w.params,
+  );
+  const matched = await sql<{ transaction_id: string }>(`select t.transaction_id ${FROM} ${w.clause}`, w.params);
+  const ids = matched.map((row) => row.transaction_id);
+  const [spend] = ids.length === 0 ? [{ spending_out: 0 }] : await sql<{ spending_out: number }>(
+    `select coalesce(-sum(amount), 0) as spending_out from transaction_lines
+     where line_kind = 'expense' and not excluded and transaction_id = any($1::varchar[])`,
+    [ids],
+  );
+  return { items, ...stats, spending_out: spend.spending_out, limit, offset };
 }
 
 export async function getTransaction(id: string): Promise<Transaction> {

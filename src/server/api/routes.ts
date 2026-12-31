@@ -455,7 +455,7 @@ route({ method: "PATCH", path: "/grok-savings/{entry_id}", tag: "Savings", summa
   }),
   handler: ({ params, body }) => import("../grok-savings").then((m) => m.updateGrokSavings(params.entry_id, body)) });
 route({ method: "GET", path: "/capital-flows", tag: "Capital", summary: "Where capital went, by platform and month",
-  description: "Bank transfers to mapped platforms count as contributions or withdrawals, not spending. Includes current value, simple gain, and XIRR.",
+  description: "Bank transfers to mapped platforms count as contributions or withdrawals, not spending. Opening balances count when known. Otherwise the return is versus cost basis and history is incomplete.",
   handler: () => import("../capital").then((m) => m.getCapitalFlows()) });
 route({ method: "POST", path: "/capital-flows/override", tag: "Capital", summary: "Reclassify one transaction",
   body: z.object({

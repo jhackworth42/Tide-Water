@@ -283,7 +283,7 @@ tool({ name: "set_balance_override", title: "Balance override", write: true,
     return { override, account: await listAccounts({ include_inactive: true }).then((items) => items.find((item) => item.account_id === account_id)) };
   } });
 tool({ name: "get_capital_flows", title: "Capital flows",
-  description: "Contributions, withdrawals, current value, gain, and XIRR for each investment platform, plus unmapped transfer merchants.",
+  description: "Contributions, withdrawals, opening balance, current value, and return for each investment platform. XIRR is omitted when history is incomplete.",
   input: z.object({}),
   run: () => import("./capital").then((m) => m.getCapitalFlows()) });
 tool({ name: "set_capital_override", title: "Reclassify capital flow", write: true,

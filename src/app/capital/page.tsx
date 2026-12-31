@@ -16,11 +16,14 @@ export default function CapitalPage() {
   const bars = data.by_month.map((month) => ({
     key: month.month,
     label: formatMonthShort(`${month.month}-01`),
-    values: month.platforms.map((platform) => ({
-      name: platform.label,
-      value: Math.max(0, platform.net),
-      color: colors.get(platform.destination_id) ?? "var(--accent)",
-    })),
+    values: [
+      ...(month.variant_in > 0 ? [{ name: "Variant", value: month.variant_in, color: "var(--good)" }] : []),
+      ...month.platforms.map((platform) => ({
+        name: platform.label,
+        value: Math.max(0, platform.net),
+        color: colors.get(platform.destination_id) ?? "var(--accent)",
+      })),
+    ],
   }));
   const flowTotal = data.by_platform.reduce((sum, row) => sum + Math.max(0, row.net_contributed), 0);
 
@@ -30,9 +33,28 @@ export default function CapitalPage() {
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Card><p className="text-sm text-muted">Net in</p><p className="text-2xl font-semibold">{money0(data.totals.net_contributed)}</p></Card>
         <Card><p className="text-sm text-muted">Value</p><p className="text-2xl font-semibold">{money0(data.totals.current_value)}</p></Card>
-        <Card><p className="text-sm text-muted">Gain</p><p className="text-2xl font-semibold">{money0(data.totals.gain)}</p></Card>
-        <Card><p className="text-sm text-muted">XIRR</p><p className="text-2xl font-semibold">{data.totals.xirr == null ? "–" : percent(data.totals.xirr)}</p></Card>
+        <Card><p className="text-sm text-muted">{data.totals.return_label}</p><p className="text-2xl font-semibold">{data.totals.gain == null ? "–" : money0(data.totals.gain)}</p></Card>
+        <Card><p className="text-sm text-muted">{data.totals.history_incomplete ? "History incomplete" : "XIRR"}</p><p className="text-2xl font-semibold">{data.totals.xirr == null ? "–" : percent(data.totals.xirr)}</p></Card>
       </div>
+      <Card className="mb-4">
+        <CardHead title="Money in and out" />
+        <StackBar
+          describe="Income, spending, capital, and cash"
+          slices={[
+            { key: "payroll", label: "Payroll", value: data.money.income.payroll, color: "var(--good)" },
+            { key: "variant", label: "Variant", value: data.money.income.variant, color: "var(--accent)" },
+            { key: "other", label: "Other income", value: data.money.income.other, color: "var(--muted)" },
+          ]}
+        />
+        <ul className="mt-3 space-y-1 text-sm">
+          <li className="flex justify-between"><span>Income</span><span>{money0(data.money.income.total)}</span></li>
+          <li className="flex justify-between"><span>Spending</span><span>{money0(data.money.spending)}</span></li>
+          {data.money.capital.filter((row) => row.net !== 0).map((row) => (
+            <li key={row.destination_id} className="flex justify-between"><span>{row.label}</span><span>{money0(row.net)}</span></li>
+          ))}
+          <li className="flex justify-between"><span>Cash savings</span><span>{data.money.cash_savings_change == null ? "–" : money0(data.money.cash_savings_change)}</span></li>
+        </ul>
+      </Card>
       <Card>
         <CardHead title="By month" />
         {bars.length === 0 ? <Empty title="No capital flows yet">Brokerage and exchange transfers show up here.</Empty> : (
@@ -67,8 +89,8 @@ export default function CapitalPage() {
                 <td className={td}>{row.label}</td>
                 <td className={td}>{money(row.net_contributed)}</td>
                 <td className={td}>{money(row.current_value)}</td>
-                <td className={td}>{money(row.gain)} <span className="text-muted">{row.gain_pct == null ? "" : percent(row.gain_pct, 0)}</span></td>
-                <td className={td}>{row.xirr == null ? "–" : percent(row.xirr)}</td>
+                <td className={td}>{row.gain == null ? "–" : money(row.gain)} <span className="text-muted">{row.history_incomplete ? "vs cost basis" : row.gain_pct == null ? "" : percent(row.gain_pct, 0)}</span></td>
+                <td className={td}>{row.history_incomplete ? "History incomplete" : row.xirr == null ? "–" : percent(row.xirr)}</td>
               </tr>
             ))}
           </tbody>

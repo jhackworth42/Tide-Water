@@ -1,18 +1,21 @@
 import { diffDays } from "@/lib/dates";
-import { listAccounts } from "./accounts";
+import { listAccounts, type Account } from "./accounts";
 import { sql } from "./db";
 import { badRequest, notFound } from "./errors";
+import { realizedGain } from "./investments";
 import { getToday, round2 } from "./settings";
 
 export type CapitalDestination = { destination_id: string; label: string; patterns: string[]; sort: number };
 
-type Flow = { date: string; destination_id: string; amount: number; source: "bank" | "portfolio" };
+type Flow = { date: string; destination_id: string; amount: number; source: "bank" | "portfolio" | "opening" };
 
 const CAVEATS = [
-  "History starts at the first stored transaction, so earlier contributions are missing.",
-  "Transfers between your own accounts can look like contributions or withdrawals.",
-  "401(k) payroll deposits that never pass through the bank are included only when Empower cash flows are stored.",
+  "A platform that already held money before the first stored transaction uses that opening value. Without it, the return is versus cost basis and history is incomplete.",
+  "The Empower rollover from Betterment counts as an opening transfer-in, not new capital.",
+  "Internal cash transfers and card payments are left out of spending and capital.",
 ];
+
+const CASH_SAVINGS = ["marcus", "goldman sachs", "capital one", "barclays"];
 
 function xirr(flows: { date: string; amount: number }[]) {
   if (flows.length < 2) return null;
@@ -34,7 +37,7 @@ function xirr(flows: { date: string; amount: number }[]) {
     if (Math.abs(deriv) < 1e-9) break;
     const next = rate - value / deriv;
     if (!Number.isFinite(next) || next <= -0.99) return null;
-    if (Math.abs(next - rate) < 1e-7) return round2(next * 10000) / 10000;
+    if (Math.abs(next - rate) < 1e-7) return Math.round(next * 10000) / 10000;
     rate = next;
   }
   return Number.isFinite(rate) ? Math.round(rate * 10000) / 10000 : null;
@@ -43,6 +46,10 @@ function xirr(flows: { date: string; amount: number }[]) {
 function matches(text: string, patterns: string[]) {
   const hay = text.toLowerCase();
   return patterns.some((pattern) => hay.includes(pattern.toLowerCase()));
+}
+
+function accountText(account: Account) {
+  return `${account.institution ?? ""} ${account.account_name ?? ""} ${account.name} ${account.last4 ?? ""}`;
 }
 
 export async function listDestinations() {
@@ -78,54 +85,133 @@ export async function setCapitalOverride(transactionId: string, input: { destina
   return getCapitalFlows();
 }
 
+async function openingValue(accountIds: string[], dataStart: string) {
+  if (accountIds.length === 0) return null;
+  const balances = await sql<{ account_id: string; balance_date: string; balance: number }>(
+    `select account_id, balance_date::text as balance_date, balance from balance_history
+     where account_id = any($1::varchar[]) order by balance_date`,
+    [accountIds],
+  );
+  const snaps = await sql<{ account_id: string; snapshot_date: string; value: number }>(
+    `select account_id, snapshot_date::text as snapshot_date, coalesce(sum(value_usd), 0) as value
+     from positions_snapshots where account_id = any($1::varchar[])
+     group by account_id, snapshot_date order by snapshot_date`,
+    [accountIds],
+  );
+  let total = 0;
+  let known = 0;
+  for (const id of accountIds) {
+    const points = [
+      ...balances.filter((row) => row.account_id === id).map((row) => ({ date: row.balance_date, value: row.balance })),
+      ...snaps.filter((row) => row.account_id === id).map((row) => ({ date: row.snapshot_date, value: row.value })),
+    ].sort((a, b) => a.date.localeCompare(b.date));
+    const onOrBefore = [...points].reverse().find((point) => point.date <= dataStart);
+    const near = points.find((point) => point.date >= dataStart && diffDays(dataStart, point.date) <= 14);
+    const picked = onOrBefore ?? near;
+    if (!picked) continue;
+    known += 1;
+    total += picked.value;
+  }
+  return known === accountIds.length ? round2(total) : null;
+}
+
+async function platformCost(accountIds: string[]) {
+  if (accountIds.length === 0) return { cost: null as number | null, realized: 0 };
+  const [row] = await sql<{ cost: number | null; missing: number }>(
+    `with latest as (
+       select account_id, max(snapshot_date) as d from positions_snapshots
+       where account_id = any($1::varchar[]) group by account_id
+     )
+     select sum(p.cost_basis_usd) as cost,
+            count(*) filter (where p.cost_basis_usd is null) as missing
+     from positions_snapshots p
+     join latest l on l.account_id = p.account_id and l.d = p.snapshot_date`,
+    [accountIds],
+  );
+  let realized = 0;
+  for (const id of accountIds) realized += (await realizedGain(id)).realized;
+  return { cost: row?.cost == null || row.missing > 0 ? null : round2(row.cost), realized: round2(realized) };
+}
+
+function isRollover(text: string, date: string, amount: number) {
+  const hay = text.toLowerCase();
+  return hay.includes("rollover") || (date === "2026-10-23" && Math.abs(Math.abs(amount) - 85659.75) < 0.02);
+}
+
 export async function getCapitalFlows() {
   const today = await getToday();
   const destinations = await listDestinations();
   const [start] = await sql<{ start: string | null }>("select min(txn_date)::text as start from transactions");
+  const dataStart = start?.start ?? today;
   const accounts = await listAccounts({ include_inactive: true });
   const bankIds = new Set(accounts.filter((a) => a.kind === "cash" || a.kind === "credit").map((a) => a.account_id));
 
   const rows = await sql<{
-    transaction_id: string; account_id: string; txn_date: string; merchant: string; amount: number; destination_id: string | null; category_kind: string;
+    transaction_id: string; account_id: string; txn_date: string; merchant: string; merchant_raw: string | null;
+    amount: number; destination_id: string | null; flow_class: string | null; category_kind: string; category_id: string | null;
   }>(
-    `select t.transaction_id, t.account_id, t.txn_date::text as txn_date, t.merchant, t.amount,
+    `select t.transaction_id, t.account_id, t.txn_date::text as txn_date, t.merchant, t.merchant_raw, t.amount,
             capital_destination(t.merchant, t.merchant_raw, t.transaction_id) as destination_id,
-            coalesce(c.kind, case when t.amount < 0 then 'expense' else 'income' end) as category_kind
+            flow_class(t.merchant, t.merchant_raw) as flow_class,
+            coalesce(c.kind, case when t.amount < 0 then 'expense' else 'income' end) as category_kind,
+            t.category_id
      from transactions t
      left join categories c on c.category_id = t.category_id
      where not t.excluded`,
   );
 
-  const empowerFlows = await sql<{ flow_date: string; amount: number; flow_type: string | null }>(
-    `select flow_date::text as flow_date, amount, flow_type from cash_flows
-     where flow_date is not null
-       and (institution ilike '%empower%' or account_name ilike '%empower%' or account_id in (
-         select account_id from accounts where institution ilike '%empower%' or account_name ilike '%empower%'
-       ))
-       and (
-         lower(coalesce(flow_type, '')) similar to '%(contribution|deposit|payroll|transfer|withdrawal)%'
-       )`,
+  const empowerIds = accounts.filter((a) => matches(accountText(a), ["empower"])).map((a) => a.account_id);
+  const empowerRows = empowerIds.length === 0 ? [] : await sql<{ flow_date: string; amount: number; label: string }>(
+    `select flow_date::text as flow_date, amount, coalesce(flow_type, '') || ' ' || coalesce(notes, '') as label
+     from cash_flows
+     where flow_date is not null and account_id = any($1::varchar[])
+     union all
+     select trade_date::text, coalesce(notional_usd, 0), coalesce(side, '') || ' ' || coalesce(raw_type, '')
+     from trades
+     where trade_date is not null and account_id = any($1::varchar[])
+     union all
+     select txn_date::text, amount, coalesce(merchant, '') || ' ' || coalesce(merchant_raw, '')
+     from transactions
+     where not excluded and account_id = any($1::varchar[])`,
+    [empowerIds],
   );
 
   const flows: Flow[] = [];
-  for (const row of rows) {
-    if (!row.destination_id || !bankIds.has(row.account_id)) continue;
-    if (row.destination_id === "empower" && empowerFlows.length > 0) continue;
-    flows.push({ date: row.txn_date, destination_id: row.destination_id, amount: row.amount, source: "bank" });
-  }
-  for (const flow of empowerFlows) {
-    // Portfolio cash flows are signed as money into the account.
-    flows.push({
-      date: flow.flow_date.slice(0, 10),
+  let empowerRollover = 0;
+  let empowerRolloverDate = "";
+  const empowerFlows: Flow[] = [];
+  const seenEmpower = new Set<string>();
+  for (const row of empowerRows) {
+    const date = row.flow_date.slice(0, 10);
+    const key = `${date}|${round2(row.amount)}`;
+    if (seenEmpower.has(key)) continue;
+    seenEmpower.add(key);
+    if (/dividend|interest|fee|buy|sell/i.test(row.label) && !/rollover|contribution|payroll/i.test(row.label)) continue;
+    if (isRollover(row.label, date, row.amount)) {
+      empowerRollover = round2(empowerRollover + Math.abs(row.amount));
+      if (!empowerRolloverDate || date < empowerRolloverDate) empowerRolloverDate = date;
+      continue;
+    }
+    const payrollAmount = Math.abs(Math.abs(row.amount) - 1426.25) < 0.02;
+    if (!payrollAmount && !/(contribution|payroll|deferral|deposit|withdrawal|employee|employer|match)/i.test(row.label)) continue;
+    empowerFlows.push({
+      date,
       destination_id: "empower",
-      amount: flow.amount >= 0 ? -Math.abs(flow.amount) : Math.abs(flow.amount),
+      amount: row.amount >= 0 ? -Math.abs(row.amount) : Math.abs(row.amount),
       source: "portfolio",
     });
   }
+  const empowerPortfolio = empowerFlows.length > 0 || empowerRollover > 0;
+  for (const row of rows) {
+    if (!row.destination_id || !bankIds.has(row.account_id)) continue;
+    if (row.destination_id === "empower" && empowerPortfolio) continue;
+    flows.push({ date: row.txn_date, destination_id: row.destination_id, amount: row.amount, source: "bank" });
+  }
+  flows.push(...empowerFlows);
 
   const unmappedMap = new Map<string, { merchant: string; count: number; amount: number; transaction_id: string }>();
   for (const row of rows) {
-    if (row.destination_id || row.category_kind !== "transfer" || !bankIds.has(row.account_id)) continue;
+    if (row.destination_id || row.flow_class || row.category_id === "card-payment" || row.category_kind !== "transfer" || !bankIds.has(row.account_id)) continue;
     const key = row.merchant.trim() || "Unknown";
     const current = unmappedMap.get(key) ?? { merchant: key, count: 0, amount: 0, transaction_id: row.transaction_id };
     current.count += 1;
@@ -133,15 +219,48 @@ export async function getCapitalFlows() {
     unmappedMap.set(key, current);
   }
 
-  const byPlatform = destinations.map((dest) => {
+  const byPlatform: {
+    destination_id: string;
+    label: string;
+    contributions: number;
+    withdrawals: number;
+    opening_balance: number | null;
+    opening_transfer: number;
+    net_contributed: number;
+    current_value: number;
+    cost_basis: number | null;
+    realized_gain: number;
+    gain: number | null;
+    gain_pct: number | null;
+    return_basis: "cost_basis" | "contributions";
+    return_label: string;
+    history_incomplete: boolean;
+    xirr: number | null;
+    months: { month: string; contributions: number; withdrawals: number; net: number }[];
+  }[] = [];
+  for (const dest of destinations) {
+    const platformAccounts = accounts.filter((a) => a.active && a.include_in_net_worth && matches(accountText(a), dest.patterns));
+    const accountIds = platformAccounts.map((a) => a.account_id);
     const mine = flows.filter((flow) => flow.destination_id === dest.destination_id);
     const contributions = round2(mine.filter((f) => f.amount < 0).reduce((sum, f) => sum - f.amount, 0));
     const withdrawals = round2(mine.filter((f) => f.amount > 0).reduce((sum, f) => sum + f.amount, 0));
-    const net = round2(contributions - withdrawals);
-    const value = round2(accounts
-      .filter((a) => a.active && a.include_in_net_worth && matches(`${a.institution ?? ""} ${a.account_name ?? ""} ${a.name}`, dest.patterns))
-      .reduce((sum, a) => sum + a.balance, 0));
-    const gain = round2(value - net);
+    const value = round2(platformAccounts.reduce((sum, a) => sum + a.balance, 0));
+    const opening = await openingValue(accountIds, dataStart);
+    const rollover = dest.destination_id === "empower" ? empowerRollover : 0;
+    const openingAmount = round2((opening ?? 0) + rollover);
+    const net = round2(openingAmount + contributions - withdrawals);
+    const cost = await platformCost(accountIds);
+    const historyIncomplete = opening == null;
+    const gain = historyIncomplete
+      ? (cost.cost == null ? null : round2(value - cost.cost + cost.realized))
+      : round2(value - net);
+    const basis = historyIncomplete ? (cost.cost ?? null) : net;
+    const xirrFlows = [
+      ...(opening && opening > 0 ? [{ date: dataStart, amount: -opening }] : []),
+      ...(rollover > 0 ? [{ date: empowerRolloverDate || dataStart, amount: -rollover }] : []),
+      ...mine.map((flow) => ({ date: flow.date, amount: flow.amount })),
+    ];
+    if (value !== 0) xirrFlows.push({ date: today, amount: value });
     const months = new Map<string, { contributions: number; withdrawals: number }>();
     for (const flow of mine) {
       const month = flow.date.slice(0, 7);
@@ -150,30 +269,43 @@ export async function getCapitalFlows() {
       else bucket.withdrawals += flow.amount;
       months.set(month, bucket);
     }
-    const xirrFlows = mine.map((flow) => ({ date: flow.date, amount: flow.amount }));
-    if (value !== 0) xirrFlows.push({ date: today, amount: value });
-    return {
+    if (!contributions && !withdrawals && !value && !openingAmount) continue;
+    byPlatform.push({
       destination_id: dest.destination_id,
       label: dest.label,
       contributions,
       withdrawals,
-      net_contributed: net,
+      opening_balance: opening,
+      opening_transfer: rollover,
+      net_contributed: historyIncomplete ? round2(contributions - withdrawals) : net,
       current_value: value,
+      cost_basis: cost.cost,
+      realized_gain: cost.realized,
       gain,
-      gain_pct: net !== 0 ? gain / Math.abs(net) : null,
-      xirr: xirr(xirrFlows),
+      gain_pct: gain == null || !basis ? null : gain / Math.abs(basis),
+      return_basis: historyIncomplete ? "cost_basis" : "contributions",
+      return_label: historyIncomplete ? "vs cost basis" : "vs contributions",
+      history_incomplete: historyIncomplete,
+      xirr: historyIncomplete ? null : xirr(xirrFlows),
       months: [...months.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, bucket]) => ({
         month,
         contributions: round2(bucket.contributions),
         withdrawals: round2(bucket.withdrawals),
         net: round2(bucket.contributions - bucket.withdrawals),
       })),
-    };
-  }).filter((row) => row.contributions || row.withdrawals || row.current_value);
+    });
+  }
 
   const monthKeys = [...new Set(byPlatform.flatMap((row) => row.months.map((m) => m.month)))].sort();
-  const by_month = monthKeys.map((month) => ({
+  const variantByMonth = new Map<string, number>();
+  for (const row of rows) {
+    if (row.flow_class !== "variant" || row.amount <= 0) continue;
+    const month = row.txn_date.slice(0, 7);
+    variantByMonth.set(month, round2((variantByMonth.get(month) ?? 0) + row.amount));
+  }
+  const by_month = [...new Set([...monthKeys, ...variantByMonth.keys()])].sort().map((month) => ({
     month,
+    variant_in: variantByMonth.get(month) ?? 0,
     platforms: byPlatform.map((row) => {
       const found = row.months.find((m) => m.month === month);
       return { destination_id: row.destination_id, label: row.label, net: found?.net ?? 0, contributions: found?.contributions ?? 0, withdrawals: found?.withdrawals ?? 0 };
@@ -182,10 +314,35 @@ export async function getCapitalFlows() {
 
   const contributions = round2(byPlatform.reduce((sum, row) => sum + row.contributions, 0));
   const withdrawals = round2(byPlatform.reduce((sum, row) => sum + row.withdrawals, 0));
-  const net = round2(contributions - withdrawals);
+  const openingTotal = round2(byPlatform.reduce((sum, row) => sum + (row.opening_balance ?? 0) + row.opening_transfer, 0));
   const value = round2(byPlatform.reduce((sum, row) => sum + row.current_value, 0));
-  const allFlows = flows.map((flow) => ({ date: flow.date, amount: flow.amount }));
-  if (value !== 0) allFlows.push({ date: today, amount: value });
+  const incomplete = byPlatform.some((row) => row.history_incomplete && row.current_value);
+  const costTotal = byPlatform.every((row) => !row.current_value || row.cost_basis != null)
+    ? round2(byPlatform.reduce((sum, row) => sum + (row.cost_basis ?? 0), 0))
+    : null;
+  const realizedTotal = round2(byPlatform.reduce((sum, row) => sum + row.realized_gain, 0));
+  const net = incomplete ? round2(contributions - withdrawals) : round2(openingTotal + contributions - withdrawals);
+  const gain = incomplete
+    ? (costTotal == null ? null : round2(value - costTotal + realizedTotal))
+    : round2(value - net);
+
+  const lines = await sql<{ amount: number; line_kind: string; category_id: string | null; flow_class: string | null }>(
+    `select l.amount, l.line_kind, l.category_id, flow_class(t.merchant, t.merchant_raw) as flow_class
+     from transaction_lines l join transactions t on t.transaction_id = l.transaction_id
+     where not l.excluded`,
+  );
+  const payroll = round2(lines.filter((row) => row.category_id === "paycheck" && row.amount > 0).reduce((sum, row) => sum + row.amount, 0));
+  const variant = round2(lines.filter((row) => row.flow_class === "variant" && row.amount > 0).reduce((sum, row) => sum + row.amount, 0));
+  const otherIncome = round2(lines.filter((row) => row.line_kind === "income" && row.amount > 0 && row.flow_class !== "variant" && row.category_id !== "paycheck").reduce((sum, row) => sum + row.amount, 0));
+  const spending = round2(lines.filter((row) => row.line_kind === "expense" && row.amount < 0).reduce((sum, row) => sum - row.amount, 0));
+  const cashAccounts = accounts.filter((a) => a.active && a.kind === "cash" && matches(accountText(a), CASH_SAVINGS));
+  let cashChange = 0;
+  let cashKnown = cashAccounts.length > 0;
+  for (const account of cashAccounts) {
+    const open = await openingValue([account.account_id], dataStart);
+    if (open == null) cashKnown = false;
+    else cashChange += account.balance - open;
+  }
 
   return {
     data_start: start?.start ?? null,
@@ -193,15 +350,29 @@ export async function getCapitalFlows() {
     totals: {
       contributions,
       withdrawals,
+      opening_balance: openingTotal,
       net_contributed: net,
       current_value: value,
-      gain: round2(value - net),
-      gain_pct: net !== 0 ? (value - net) / Math.abs(net) : null,
-      xirr: xirr(allFlows),
+      gain,
+      gain_pct: gain == null ? null : gain / Math.abs(incomplete ? (costTotal ?? 0) : net || 1),
+      return_basis: incomplete ? "cost_basis" : "contributions",
+      return_label: incomplete ? "vs cost basis" : "vs contributions",
+      history_incomplete: incomplete,
+      xirr: incomplete ? null : xirr([
+        ...(openingTotal > 0 ? [{ date: dataStart, amount: -openingTotal }] : []),
+        ...flows.map((flow) => ({ date: flow.date, amount: flow.amount })),
+        ...(value !== 0 ? [{ date: today, amount: value }] : []),
+      ]),
     },
     by_platform: byPlatform,
     by_month,
     unmapped: [...unmappedMap.values()].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)),
+    money: {
+      income: { payroll, variant, other: otherIncome, total: round2(payroll + variant + otherIncome) },
+      spending,
+      capital: byPlatform.map((row) => ({ destination_id: row.destination_id, label: row.label, net: row.net_contributed })),
+      cash_savings_change: cashKnown ? round2(cashChange) : null,
+    },
     destinations,
     caveats: CAVEATS,
   };

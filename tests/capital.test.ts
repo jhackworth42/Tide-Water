@@ -23,14 +23,31 @@ test("brokerage transfers leave spending and show up as capital flows", async ()
   const flows = await call("GET", "/capital-flows");
   expect(flows.status).toBe(200);
   const fidelity = flows.body.by_platform.find((row: { destination_id: string }) => row.destination_id === "fidelity");
-  expect(fidelity).toMatchObject({ contributions: 2000, withdrawals: 400, net_contributed: 1600, current_value: 12000 });
-  expect(fidelity.gain).toBeCloseTo(10400, 1);
-  expect(fidelity.xirr).not.toBeNull();
+  expect(fidelity).toMatchObject({ contributions: 2000, withdrawals: 400, current_value: 12000, history_incomplete: true, xirr: null });
   expect(flows.body.data_start).toBeTruthy();
+  expect(flows.body.money.spending).toBeGreaterThanOrEqual(0);
 
   const override = await call("POST", "/capital-flows/override", { transaction_id: "fid-out", treat_as: "spending" });
   expect(override.status).toBe(200);
   expect(override.body.by_platform.find((row: { destination_id: string }) => row.destination_id === "fidelity").contributions).toBe(0);
+  const spendingAfterOverride = (await call("GET", "/analytics/spending?from=2026-12-01&to=2026-12-31")).body.total as number;
+
+  const classified = await call("POST", "/sync/batch", {
+    source: "plaid",
+    transactions: [
+      { transaction_id: "card-pay", account_id: "chk-capital", txn_date: "2026-12-21", merchant: "Payment Thank You", amount: -200 },
+      { transaction_id: "variant-in", account_id: "chk-capital", txn_date: "2026-12-22", merchant: "FEDWIRE CREDIT VARIANT FUND II GP", amount: 1500 },
+      { transaction_id: "marcus-move", account_id: "chk-capital", txn_date: "2026-12-23", merchant: "Internet transfer to Marcus", amount: -300, category: "transfer" },
+    ],
+  });
+  expect(classified.status).toBe(200);
+  const spendingAfterCards = (await call("GET", "/analytics/spending?from=2026-12-01&to=2026-12-31")).body.total as number;
+  expect(spendingAfterCards).toBeCloseTo(spendingAfterOverride, 1);
+  const cleaned = await call("GET", "/capital-flows");
+  const merchants = cleaned.body.unmapped.map((row: { merchant: string }) => row.merchant);
+  expect(merchants).not.toContain("Payment Thank You");
+  expect(merchants).not.toContain("Marcus");
+  expect(cleaned.body.money.income.variant).toBeGreaterThanOrEqual(1500);
 
   const mcp = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_capital_flows", arguments: {} } });
   expect(mcp.body.result.structuredContent.by_platform).toBeTruthy();
