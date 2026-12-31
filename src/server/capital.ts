@@ -115,22 +115,45 @@ async function openingValue(accountIds: string[], dataStart: string) {
   return known === accountIds.length ? round2(total) : null;
 }
 
-async function platformCost(accountIds: string[]) {
-  if (accountIds.length === 0) return { cost: null as number | null, realized: 0 };
-  const [row] = await sql<{ cost: number | null; missing: number }>(
-    `with latest as (
-       select account_id, max(snapshot_date) as d from positions_snapshots
-       where account_id = any($1::varchar[]) group by account_id
-     )
-     select sum(p.cost_basis_usd) as cost,
-            count(*) filter (where p.cost_basis_usd is null) as missing
+function isCashPosition(asset: string | null, name: string | null) {
+  const text = `${asset ?? ""} ${name ?? ""}`.toLowerCase();
+  return /^(cash|usd|cur:usd)\b/.test((asset ?? "").toLowerCase()) || text.includes("cash") || text.includes("money market");
+}
+
+async function platformCost(accountIds: string[], patterns: string[]) {
+  if (accountIds.length === 0 && patterns.length === 0) {
+    return { cost: null as number | null, covered_value: 0, coverage: null as number | null, realized: 0 };
+  }
+  const rows = await sql<{ account_id: string | null; asset: string | null; asset_name: string | null; value: number; cost_basis: number | null; institution: string | null; account_name: string | null }>(
+    `with latest as (select account_id, max(snapshot_date) as d from positions_snapshots group by account_id)
+     select p.account_id, p.asset, p.asset_name, coalesce(p.value_usd, 0) as value, p.cost_basis_usd as cost_basis,
+            coalesce(a.institution, p.institution) as institution, coalesce(a.account_name, p.account_name) as account_name
      from positions_snapshots p
-     join latest l on l.account_id = p.account_id and l.d = p.snapshot_date`,
-    [accountIds],
+     join latest l on l.account_id is not distinct from p.account_id and l.d = p.snapshot_date
+     left join accounts a on a.account_id = p.account_id
+     where coalesce(a.active, true)`,
   );
+  const held = rows.filter((row) => (row.account_id && accountIds.includes(row.account_id)) || matches(`${row.institution ?? ""} ${row.account_name ?? ""}`, patterns));
+  let cost = 0;
+  let covered = 0;
+  let total = 0;
+  let known = 0;
+  for (const row of held) {
+    total += row.value;
+    const basis = row.cost_basis ?? (isCashPosition(row.asset, row.asset_name) ? row.value : null);
+    if (basis == null) continue;
+    known += 1;
+    cost += basis;
+    covered += row.value;
+  }
   let realized = 0;
   for (const id of accountIds) realized += (await realizedGain(id)).realized;
-  return { cost: row?.cost == null || row.missing > 0 ? null : round2(row.cost), realized: round2(realized) };
+  return {
+    cost: known === 0 ? null : round2(cost),
+    covered_value: round2(covered),
+    coverage: total > 0 ? covered / total : null,
+    realized: round2(realized),
+  };
 }
 
 function isRollover(text: string, date: string, amount: number) {
@@ -161,18 +184,25 @@ export async function getCapitalFlows() {
   );
 
   const empowerIds = accounts.filter((a) => matches(accountText(a), ["empower"])).map((a) => a.account_id);
-  const empowerRows = empowerIds.length === 0 ? [] : await sql<{ flow_date: string; amount: number; label: string }>(
-    `select flow_date::text as flow_date, amount, coalesce(flow_type, '') || ' ' || coalesce(notes, '') as label
+  const empowerRows = await sql<{ flow_date: string; amount: number; label: string; kind: string }>(
+    `select flow_date::text as flow_date, amount, coalesce(flow_type, '') || ' ' || coalesce(notes, '') as label, 'cash' as kind
      from cash_flows
-     where flow_date is not null and account_id = any($1::varchar[])
+     where flow_date is not null and (
+       account_id = any($1::varchar[]) or institution ilike '%empower%' or account_name ilike '%empower%'
+     )
      union all
-     select trade_date::text, coalesce(notional_usd, 0), coalesce(side, '') || ' ' || coalesce(raw_type, '')
+     select trade_date::text, coalesce(notional_usd, 0), coalesce(side, '') || ' ' || coalesce(raw_type, ''), 'trade'
      from trades
-     where trade_date is not null and account_id = any($1::varchar[])
+     where trade_date is not null and (
+       account_id = any($1::varchar[]) or institution ilike '%empower%' or account_name ilike '%empower%'
+     )
      union all
-     select txn_date::text, amount, coalesce(merchant, '') || ' ' || coalesce(merchant_raw, '')
-     from transactions
-     where not excluded and account_id = any($1::varchar[])`,
+     select t.txn_date::text, t.amount, coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, ''), 'txn'
+     from transactions t
+     join accounts a on a.account_id = t.account_id
+     where not t.excluded and (
+       t.account_id = any($1::varchar[]) or a.institution ilike '%empower%' or a.account_name ilike '%empower%'
+     )`,
     [empowerIds],
   );
 
@@ -185,15 +215,19 @@ export async function getCapitalFlows() {
     const date = row.flow_date.slice(0, 10);
     const key = `${date}|${round2(row.amount)}`;
     if (seenEmpower.has(key)) continue;
-    seenEmpower.add(key);
-    if (/dividend|interest|fee|buy|sell/i.test(row.label) && !/rollover|contribution|payroll/i.test(row.label)) continue;
+    if (/dividend|interest|fee/i.test(row.label) && !/rollover|contribution|payroll/i.test(row.label)) continue;
+    if (row.kind === "trade" && /buy|sell/i.test(row.label) && !/rollover|contribution|payroll/i.test(row.label)) continue;
     if (isRollover(row.label, date, row.amount)) {
+      seenEmpower.add(key);
       empowerRollover = round2(empowerRollover + Math.abs(row.amount));
       if (!empowerRolloverDate || date < empowerRolloverDate) empowerRolloverDate = date;
       continue;
     }
     const payrollAmount = Math.abs(Math.abs(row.amount) - 1426.25) < 0.02;
-    if (!payrollAmount && !/(contribution|payroll|deferral|deposit|withdrawal|employee|employer|match)/i.test(row.label)) continue;
+    const labeled = /(contribution|payroll|deferral|deposit|withdrawal|employee|employer|match)/i.test(row.label);
+    if (!payrollAmount && !labeled && row.kind !== "cash") continue;
+    if (row.kind === "cash" && !payrollAmount && !labeled && /dividend|interest|fee/i.test(row.label)) continue;
+    seenEmpower.add(key);
     empowerFlows.push({
       date,
       destination_id: "empower",
@@ -229,6 +263,7 @@ export async function getCapitalFlows() {
     net_contributed: number;
     current_value: number;
     cost_basis: number | null;
+    cost_coverage: number | null;
     realized_gain: number;
     gain: number | null;
     gain_pct: number | null;
@@ -249,10 +284,10 @@ export async function getCapitalFlows() {
     const rollover = dest.destination_id === "empower" ? empowerRollover : 0;
     const openingAmount = round2((opening ?? 0) + rollover);
     const net = round2(openingAmount + contributions - withdrawals);
-    const cost = await platformCost(accountIds);
+    const cost = await platformCost(accountIds, dest.patterns);
     const historyIncomplete = opening == null;
     const gain = historyIncomplete
-      ? (cost.cost == null ? null : round2(value - cost.cost + cost.realized))
+      ? (cost.cost == null ? null : round2(cost.covered_value - cost.cost + cost.realized))
       : round2(value - net);
     const basis = historyIncomplete ? (cost.cost ?? null) : net;
     const xirrFlows = [
@@ -280,6 +315,7 @@ export async function getCapitalFlows() {
       net_contributed: historyIncomplete ? round2(contributions - withdrawals) : net,
       current_value: value,
       cost_basis: cost.cost,
+      cost_coverage: cost.coverage,
       realized_gain: cost.realized,
       gain,
       gain_pct: gain == null || !basis ? null : gain / Math.abs(basis),
@@ -317,24 +353,37 @@ export async function getCapitalFlows() {
   const openingTotal = round2(byPlatform.reduce((sum, row) => sum + (row.opening_balance ?? 0) + row.opening_transfer, 0));
   const value = round2(byPlatform.reduce((sum, row) => sum + row.current_value, 0));
   const incomplete = byPlatform.some((row) => row.history_incomplete && row.current_value);
-  const costTotal = byPlatform.every((row) => !row.current_value || row.cost_basis != null)
+  const costTotal = byPlatform.some((row) => row.cost_basis != null)
     ? round2(byPlatform.reduce((sum, row) => sum + (row.cost_basis ?? 0), 0))
     : null;
-  const realizedTotal = round2(byPlatform.reduce((sum, row) => sum + row.realized_gain, 0));
   const net = incomplete ? round2(contributions - withdrawals) : round2(openingTotal + contributions - withdrawals);
+  const coveredGain = byPlatform.filter((row) => row.history_incomplete && row.gain != null);
   const gain = incomplete
-    ? (costTotal == null ? null : round2(value - costTotal + realizedTotal))
+    ? (coveredGain.length === 0 ? null : round2(coveredGain.reduce((sum, row) => sum + (row.gain ?? 0), 0)))
     : round2(value - net);
 
-  const lines = await sql<{ amount: number; line_kind: string; category_id: string | null; flow_class: string | null }>(
-    `select l.amount, l.line_kind, l.category_id, flow_class(t.merchant, t.merchant_raw) as flow_class
-     from transaction_lines l join transactions t on t.transaction_id = l.transaction_id
+  const lines = await sql<{ amount: number; line_kind: string; category_id: string | null; category_name: string | null; flow_class: string | null; account_kind: string | null }>(
+    `select l.amount, l.line_kind, l.category_id, c.name as category_name, flow_class(t.merchant, t.merchant_raw) as flow_class, p.kind as account_kind
+     from transaction_lines l
+     join transactions t on t.transaction_id = l.transaction_id
+     left join categories c on c.category_id = l.category_id
+     left join account_profiles p on p.account_id = l.account_id
      where not l.excluded`,
   );
   const payroll = round2(lines.filter((row) => row.category_id === "paycheck" && row.amount > 0).reduce((sum, row) => sum + row.amount, 0));
   const variant = round2(lines.filter((row) => row.flow_class === "variant" && row.amount > 0).reduce((sum, row) => sum + row.amount, 0));
   const otherIncome = round2(lines.filter((row) => row.line_kind === "income" && row.amount > 0 && row.flow_class !== "variant" && row.category_id !== "paycheck").reduce((sum, row) => sum + row.amount, 0));
-  const spending = round2(lines.filter((row) => row.line_kind === "expense" && row.amount < 0).reduce((sum, row) => sum - row.amount, 0));
+  const taxLine = (row: { category_id: string | null; flow_class: string | null }) => row.category_id === "taxes" || row.flow_class === "tax";
+  const spendLine = (row: { amount: number; line_kind: string; category_id: string | null; flow_class: string | null; account_kind: string | null }) =>
+    row.line_kind === "expense" && row.amount < 0 && !taxLine(row) && row.account_kind !== "investment" && row.account_kind !== "crypto";
+  const spending = round2(lines.filter(spendLine).reduce((sum, row) => sum - row.amount, 0));
+  const taxes = round2(lines.filter((row) => row.amount < 0 && taxLine(row)).reduce((sum, row) => sum - row.amount, 0));
+  const categorySpend = new Map<string, number>();
+  for (const row of lines.filter(spendLine)) {
+    const name = row.category_name ?? "Uncategorized";
+    categorySpend.set(name, round2((categorySpend.get(name) ?? 0) - row.amount));
+  }
+  const spending_categories = [...categorySpend.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, spent]) => ({ name, spent }));
   const cashAccounts = accounts.filter((a) => a.active && a.kind === "cash" && matches(accountText(a), CASH_SAVINGS));
   let cashChange = 0;
   let cashKnown = cashAccounts.length > 0;
@@ -370,10 +419,17 @@ export async function getCapitalFlows() {
     money: {
       income: { payroll, variant, other: otherIncome, total: round2(payroll + variant + otherIncome) },
       spending,
+      taxes,
+      spending_categories,
       capital: byPlatform.map((row) => ({ destination_id: row.destination_id, label: row.label, net: row.net_contributed })),
       cash_savings_change: cashKnown ? round2(cashChange) : null,
     },
     destinations,
-    caveats: CAVEATS,
+    caveats: [
+      ...CAVEATS,
+      empowerFlows.length === 0 && empowerRollover === 0
+        ? "No Empower payroll contributions or rollover were stored on the Empower account, its cash flows, or its trades."
+        : "Empower payroll contributions were read from the Empower account.",
+    ],
   };
 }

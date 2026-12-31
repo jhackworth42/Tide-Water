@@ -49,6 +49,7 @@ export default function CapitalPage() {
         <ul className="mt-3 space-y-1 text-sm">
           <li className="flex justify-between"><span>Income</span><span>{money0(data.money.income.total)}</span></li>
           <li className="flex justify-between"><span>Spending</span><span>{money0(data.money.spending)}</span></li>
+          <li className="flex justify-between"><span>Taxes</span><span>{money0(data.money.taxes)}</span></li>
           {data.money.capital.filter((row) => row.net !== 0).map((row) => (
             <li key={row.destination_id} className="flex justify-between"><span>{row.label}</span><span>{money0(row.net)}</span></li>
           ))}
@@ -89,13 +90,26 @@ export default function CapitalPage() {
                 <td className={td}>{row.label}</td>
                 <td className={td}>{money(row.net_contributed)}</td>
                 <td className={td}>{money(row.current_value)}</td>
-                <td className={td}>{row.gain == null ? "–" : money(row.gain)} <span className="text-muted">{row.history_incomplete ? "vs cost basis" : row.gain_pct == null ? "" : percent(row.gain_pct, 0)}</span></td>
+                <td className={td}>{row.gain == null ? "–" : money(row.gain)} <span className="text-muted">{row.history_incomplete ? `vs cost basis${row.cost_coverage != null && row.cost_coverage < 0.999 ? ` · ${percent(row.cost_coverage, 0)} covered` : ""}` : row.gain_pct == null ? "" : percent(row.gain_pct, 0)}</span></td>
                 <td className={td}>{row.history_incomplete ? "History incomplete" : row.xirr == null ? "–" : percent(row.xirr)}</td>
               </tr>
             ))}
           </tbody>
         </TableCard>
       </div>
+      {data.money.spending_categories.length > 0 && (
+        <Card className="mt-4">
+          <CardHead title="Top spending categories" />
+          <ul className="text-sm">
+            {data.money.spending_categories.map((row) => (
+              <li key={row.name} className="flex justify-between gap-3 border-t py-2 first:border-0">
+                <span>{row.name}</span>
+                <span className="text-muted">{money(row.spent)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       {data.unmapped.length > 0 && (
         <Card className="mt-4">
           <CardHead title="Unmapped transfers" />

@@ -72,9 +72,12 @@ const COLUMNS = `t.transaction_id, t.account_id, coalesce(p.nickname, a.account_
   c.name as category_name, t.category_source, t.tags, t.notes, t.reviewed, t.excluded, t.recurring_id, t.source,
   case
     when capital_destination(t.merchant, t.merchant_raw, t.transaction_id) is not null then 'transfer'
-    when flow_class(t.merchant, t.merchant_raw) = 'card_payment' then 'transfer'
+    when t.category_id = 'card-payment' or flow_class(t.merchant, t.merchant_raw) = 'card_payment' then 'transfer'
     when flow_class(t.merchant, t.merchant_raw) = 'internal' and (
       lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%internet transfer%'
+      or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%acctverify%'
+      or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%capital one transfer%'
+      or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%capital one bank%'
       or coalesce(c.kind, '') = 'transfer'
       or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%transfer%'
       or lower(coalesce(t.merchant, '') || ' ' || coalesce(t.merchant_raw, '')) like '%deposit%'

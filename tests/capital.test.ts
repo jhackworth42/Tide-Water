@@ -48,6 +48,32 @@ test("brokerage transfers leave spending and show up as capital flows", async ()
   expect(merchants).not.toContain("Payment Thank You");
   expect(merchants).not.toContain("Marcus");
   expect(cleaned.body.money.income.variant).toBeGreaterThanOrEqual(1500);
+  expect(cleaned.body.money.spending_categories.length).toBeGreaterThan(0);
+
+  const mapped = await call("POST", "/sync/batch", {
+    source: "plaid",
+    transactions: [
+      { transaction_id: "ms-out", account_id: "chk-capital", txn_date: "2026-12-24", merchant: "Morgan Stanley", amount: -100000, category: "transfer" },
+      { transaction_id: "capone", account_id: "chk-capital", txn_date: "2026-12-24", merchant: "CAPITAL ONE TRANSFER", amount: -50, category: "transfer" },
+      { transaction_id: "verify", account_id: "chk-capital", txn_date: "2026-12-24", merchant: "ACCTVERIFY Capital One", amount: 0.12 },
+      { transaction_id: "irs-tax", account_id: "chk-capital", txn_date: "2026-12-24", merchant: "IRS USATAXPYMT", amount: -800, category: "taxes" },
+    ],
+    positions: [
+      { account_id: "fid-capital", snapshot_date: "2026-12-30", asset: "GOOGL", value_usd: 10000, cost_basis_usd: 9000 },
+      { account_id: "fid-capital", snapshot_date: "2026-12-30", asset: "CASH", value_usd: 2000 },
+      { account_id: "fid-capital", snapshot_date: "2026-12-30", asset: "UNKNOWN", value_usd: 500 },
+    ],
+  });
+  expect(mapped.status).toBe(200);
+  const covered = await call("GET", "/capital-flows");
+  const fid = covered.body.by_platform.find((row: { destination_id: string }) => row.destination_id === "fidelity");
+  expect(fid.cost_basis).toBeCloseTo(11000, 1);
+  expect(fid.gain).toBeCloseTo(1000, 1);
+  expect(fid.cost_coverage).toBeGreaterThan(0.9);
+  expect(covered.body.unmapped.map((row: { merchant: string }) => row.merchant)).not.toContain("Morgan Stanley");
+  expect(covered.body.unmapped.map((row: { merchant: string }) => row.merchant)).not.toContain("CAPITAL ONE TRANSFER");
+  expect(covered.body.by_platform.find((row: { destination_id: string }) => row.destination_id === "etrade").contributions).toBe(100000);
+  expect(covered.body.money.taxes).toBeGreaterThanOrEqual(800);
 
   const mcp = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_capital_flows", arguments: {} } });
   expect(mcp.body.result.structuredContent.by_platform).toBeTruthy();
