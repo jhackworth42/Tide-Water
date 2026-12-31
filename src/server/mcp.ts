@@ -282,6 +282,22 @@ tool({ name: "set_balance_override", title: "Balance override", write: true,
     const override = await import("./balance-overrides").then((m) => m.setBalanceOverride(account_id, body));
     return { override, account: await listAccounts({ include_inactive: true }).then((items) => items.find((item) => item.account_id === account_id)) };
   } });
+tool({ name: "get_investing_contributions", title: "Investing contributions",
+  description: "Money put into investing for one year, by month and platform, split into automatic, manual, and unclassified.",
+  input: z.object({ year: z.number().int().optional() }),
+  run: ({ year }) => import("./investing-contributions").then((m) => m.getInvestingContributions(year ?? 2026)) });
+tool({ name: "save_investing_contribution", title: "Save investing contribution", write: true,
+  description: "Add or update a Roth IRA, 401(k), or other contribution that Plaid does not send.",
+  input: z.object({
+    entry_id: z.string().max(80).optional(),
+    account: z.enum(["roth_ira", "401k", "other"]),
+    year: z.number().int(),
+    month: z.number().int().min(1).max(12).nullable().optional(),
+    amount: z.number().positive(),
+    automatic: z.boolean(),
+    note: z.string().max(500).nullable().optional(),
+  }),
+  run: (body) => import("./investing-contributions").then((m) => m.saveManualContribution(body)) });
 tool({ name: "get_capital_flows", title: "Capital flows",
   description: "Contributions, withdrawals, opening balance, current value, and return for each investment platform. XIRR is omitted when history is incomplete.",
   input: z.object({}),

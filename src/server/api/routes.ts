@@ -454,6 +454,30 @@ route({ method: "PATCH", path: "/grok-savings/{entry_id}", tag: "Savings", summa
     replaced_by_tidewater: z.boolean().optional(),
   }),
   handler: ({ params, body }) => import("../grok-savings").then((m) => m.updateGrokSavings(params.entry_id, body)) });
+route({ method: "GET", path: "/investing-contributions", tag: "Investing", summary: "Investing deposits by month and platform",
+  query: z.object({ year: z.coerce.number().int().optional() }),
+  handler: ({ query }) => import("../investing-contributions").then((m) => m.getInvestingContributions(query.year ?? 2026)) });
+route({ method: "POST", path: "/investing-contributions/manual", tag: "Investing", summary: "Add a retirement contribution Plaid does not send",
+  body: z.object({
+    account: z.enum(["roth_ira", "401k", "other"]),
+    year: z.number().int(),
+    month: z.number().int().min(1).max(12).nullable().optional(),
+    amount: z.number().positive(),
+    automatic: z.boolean(),
+    note: z.string().max(500).nullable().optional(),
+  }),
+  handler: ({ body }) => import("../investing-contributions").then((m) => m.saveManualContribution(body)) });
+route({ method: "PATCH", path: "/investing-contributions/manual", tag: "Investing", summary: "Update a manual investing contribution",
+  body: z.object({
+    entry_id: z.string().min(1).max(80),
+    account: z.enum(["roth_ira", "401k", "other"]),
+    year: z.number().int(),
+    month: z.number().int().min(1).max(12).nullable().optional(),
+    amount: z.number().positive(),
+    automatic: z.boolean(),
+    note: z.string().max(500).nullable().optional(),
+  }),
+  handler: ({ body }) => import("../investing-contributions").then((m) => m.saveManualContribution(body)) });
 route({ method: "GET", path: "/capital-flows", tag: "Capital", summary: "Where capital went, by platform and month",
   description: "Bank transfers to mapped platforms count as contributions or withdrawals, not spending. Opening balances count when known. Otherwise the return is versus cost basis and history is incomplete.",
   handler: () => import("../capital").then((m) => m.getCapitalFlows()) });

@@ -12,6 +12,7 @@ export const NAV: NavItem[] = [
   { href: "/capital", label: "Capital", icon: Landmark },
   { href: "/cards", label: "Cards & credits", icon: CreditCard },
   { href: "/card-benefits", label: "Card Benefits", icon: Gift },
+  { href: "/investing", label: "Investing", icon: ChartNoAxesColumn },
   { href: "/investments", label: "Investments", icon: TrendingUp },
   { href: "/recurring", label: "Recurring", icon: Repeat },
   { href: "/goals", label: "Goals", icon: Target },
