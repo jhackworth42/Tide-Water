@@ -282,6 +282,14 @@ tool({ name: "set_balance_override", title: "Balance override", write: true,
     const override = await import("./balance-overrides").then((m) => m.setBalanceOverride(account_id, body));
     return { override, account: await listAccounts({ include_inactive: true }).then((items) => items.find((item) => item.account_id === account_id)) };
   } });
+tool({ name: "get_capital_flows", title: "Capital flows",
+  description: "Contributions, withdrawals, current value, gain, and XIRR for each investment platform, plus unmapped transfer merchants.",
+  input: z.object({}),
+  run: () => import("./capital").then((m) => m.getCapitalFlows()) });
+tool({ name: "set_capital_override", title: "Reclassify capital flow", write: true,
+  description: "Mark one bank transaction as a capital contribution to a destination, or put it back in spending.",
+  input: z.object({ transaction_id: s.id, treat_as: z.enum(["capital", "spending"]), destination_id: z.string().max(40).nullable().optional() }),
+  run: (a) => import("./capital").then((m) => m.setCapitalOverride(a.transaction_id, a)) });
 tool({ name: "list_grok_savings", title: "Grok savings",
   description: "Running tally of money saved or earned by acting on a suggestion, with one-time total, annual run-rate, month, and year-to-date.",
   input: z.object({}),

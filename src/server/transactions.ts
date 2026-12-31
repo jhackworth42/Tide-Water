@@ -70,7 +70,8 @@ const FROM = `from transactions t
 const COLUMNS = `t.transaction_id, t.account_id, coalesce(p.nickname, a.account_name) as account_name, a.institution,
   a.last4, t.txn_date, t.merchant, t.merchant_raw, t.amount, t.currency, t.status, t.category_id,
   c.name as category_name, t.category_source, t.tags, t.notes, t.reviewed, t.excluded, t.recurring_id, t.source,
-  coalesce(c.kind, case when t.amount < 0 then 'expense' else 'income' end) as category_kind,
+  case when capital_destination(t.merchant, t.merchant_raw, t.transaction_id) is not null then 'transfer'
+    else coalesce(c.kind, case when t.amount < 0 then 'expense' else 'income' end) end as category_kind,
   coalesce((select json_agg(json_build_object('split_id', s.split_id, 'category_id', s.category_id,
     'amount', s.amount, 'notes', s.notes) order by s.position)
     from transaction_splits s where s.transaction_id = t.transaction_id), '[]'::json) as splits`;

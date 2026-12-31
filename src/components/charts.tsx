@@ -135,11 +135,13 @@ export function AreaChart({ points, height = 220, onHover, describe, color = "va
 export type Bar = { key: string; label: string; values: { value: number; color: string; name: string }[] };
 
 /** Grouped bars. Values may be negative. */
-export function BarChart({ bars, height = 220, describe, selected, onSelect, format = moneyCompact }: {
-  bars: Bar[]; height?: number; describe: string; selected?: string; onSelect?: (key: string) => void; format?: (n: number) => string;
+export function BarChart({ bars, height = 220, describe, selected, onSelect, format = moneyCompact, stacked = false }: {
+  bars: Bar[]; height?: number; describe: string; selected?: string; onSelect?: (key: string) => void; format?: (n: number) => string; stacked?: boolean;
 }) {
   const [ref, width] = useWidth();
-  const all = bars.flatMap((b) => b.values.map((v) => v.value));
+  const all = stacked
+    ? bars.map((b) => b.values.reduce((sum, v) => sum + Math.max(0, v.value), 0))
+    : bars.flatMap((b) => b.values.map((v) => v.value));
   const max = Math.max(0, ...all) * 1.08 || 1;
   const min = Math.min(0, ...all) * 1.08;
   const bottom = height - 24;
@@ -181,7 +183,16 @@ export function BarChart({ bars, height = 220, describe, selected, onSelect, for
               >
                 <title>{title}</title>
                 <rect x={i * slot} y={0} width={slot} height={height} rx={6} fill={selected === b.key ? "var(--raised)" : "transparent"} opacity={0.6} />
-                {b.values.map((v, n) => (
+                {stacked ? (() => {
+                  let top = 0;
+                  const barW = Math.max(6, Math.min(28, slot * 0.55));
+                  return b.values.filter((v) => v.value > 0).map((v) => {
+                    const y1 = y(top + v.value);
+                    const y0 = y(top);
+                    top += v.value;
+                    return <rect key={v.name} x={cx - barW / 2} y={y1} width={barW} height={Math.max(1, y0 - y1)} fill={v.color} opacity={dim ? 0.45 : 1} />;
+                  });
+                })() : b.values.map((v, n) => (
                   <rect
                     key={v.name}
                     x={cx - (count * (w + 2)) / 2 + n * (w + 2) + 1}

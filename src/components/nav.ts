@@ -1,5 +1,5 @@
 import {
-  ArrowRightLeft, ChartNoAxesColumn, CreditCard, Gift, LayoutDashboard, Lightbulb, ListChecks, PiggyBank, Repeat,
+  ArrowRightLeft, ChartNoAxesColumn, CreditCard, Gift, Landmark, LayoutDashboard, Lightbulb, ListChecks, PiggyBank, Repeat,
   Settings as SettingsIcon, Target, TrendingUp, type LucideIcon,
 } from "lucide-react";
 
@@ -9,6 +9,7 @@ export const NAV: NavItem[] = [
   { href: "/transactions", label: "Transactions", icon: ArrowRightLeft },
   { href: "/budgets", label: "Budgets", icon: PiggyBank },
   { href: "/cash-flow", label: "Cash flow", icon: ChartNoAxesColumn },
+  { href: "/capital", label: "Capital", icon: Landmark },
   { href: "/cards", label: "Cards & credits", icon: CreditCard },
   { href: "/card-benefits", label: "Card Benefits", icon: Gift },
   { href: "/investments", label: "Investments", icon: TrendingUp },

@@ -454,6 +454,19 @@ route({ method: "PATCH", path: "/grok-savings/{entry_id}", tag: "Savings", summa
     replaced_by_tidewater: z.boolean().optional(),
   }),
   handler: ({ params, body }) => import("../grok-savings").then((m) => m.updateGrokSavings(params.entry_id, body)) });
+route({ method: "GET", path: "/capital-flows", tag: "Capital", summary: "Where capital went, by platform and month",
+  description: "Bank transfers to mapped platforms count as contributions or withdrawals, not spending. Includes current value, simple gain, and XIRR.",
+  handler: () => import("../capital").then((m) => m.getCapitalFlows()) });
+route({ method: "POST", path: "/capital-flows/override", tag: "Capital", summary: "Reclassify one transaction",
+  body: z.object({
+    transaction_id: s.id,
+    treat_as: z.enum(["capital", "spending"]),
+    destination_id: z.string().max(40).nullable().optional(),
+  }),
+  handler: ({ body }) => import("../capital").then((m) => m.setCapitalOverride(body.transaction_id, body)) });
+route({ method: "POST", path: "/capital-destinations", tag: "Capital", summary: "Add or extend a destination mapping",
+  body: z.object({ destination_id: z.string().max(40), label: z.string().trim().min(1).max(80), patterns: z.array(z.string().trim().min(1).max(80)).min(1).max(20) }),
+  handler: ({ body }) => import("../capital").then((m) => m.addDestination(body)) });
 route({ method: "GET", path: "/goals", tag: "Goals", summary: "Savings goals and progress", handler: () => goals.listGoals() });
 route({ method: "POST", path: "/goals", tag: "Goals", summary: "Create a savings goal",
   body: z.object({
