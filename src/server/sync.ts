@@ -401,6 +401,7 @@ export async function syncBatch(batch: SyncBatch, hooks: SyncHooks = {}) {
       return { run_id, status: "success" as const, ...totals, results };
     });
     if (batch.transactions) await syncDetected();
+    if (batch.transactions) await import("./money-back").then((m) => m.scanMoneyBack());
     return saved;
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown error";

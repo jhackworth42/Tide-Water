@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Button, Card, CardHead, Empty, Loading, PageHead, Progress, Stat } from "@/components/ui";
+import { Badge, Button, Card, CardHead, Empty, Loading, PageHead, Progress, Stat, TableCard, td, th } from "@/components/ui";
 import { send, useApi } from "@/lib/api";
 import { addDays, formatShort } from "@/lib/dates";
 import { money, money0 } from "@/lib/format";
@@ -80,6 +80,22 @@ export default function CardBenefitsPage() {
   return (
     <>
       <PageHead title="Card Benefits" sub={`This month: ${data.totals.monthly_captured} of ${data.totals.monthly_total} monthly credits captured`} />
+      <div className="mb-4">
+        <TableCard label="Credit checklist">
+          <thead><tr><th className={th}>Card</th><th className={th}>Credit</th><th className={th}>Used</th><th className={th}>Left</th><th className={th}>Days</th></tr></thead>
+          <tbody>
+            {data.cards.flatMap((card) => card.benefits.filter((benefit) => benefit.kind === "credit" && benefit.amount > 0).map((benefit) => (
+              <tr key={benefit.benefit_id} className="border-t">
+                <td className={td}>{card.name ?? card.product ?? card.account_id}{card.mask ? ` · ${card.mask}` : ""}</td>
+                <td className={td}>{benefit.name}{benefit.uncertain ? " · uncertain" : ""}</td>
+                <td className={td}>{money(benefit.used)}</td>
+                <td className={td}>{money(benefit.current.remaining)}</td>
+                <td className={td}>{benefit.current.days_left}</td>
+              </tr>
+            )))}
+          </tbody>
+        </TableCard>
+      </div>
       <div className="grid gap-4">
         {data.cards.map((card) => (
           <Card key={card.account_id}>

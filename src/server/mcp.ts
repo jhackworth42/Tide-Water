@@ -337,6 +337,68 @@ tool({ name: "update_card_offer", title: "Update card offer", write: true,
     account_id: z.string().nullable().optional(),
   }),
   run: ({ offer_id, ...body }) => patchCardOffer(offer_id, body) });
+tool({ name: "list_money_findings", title: "Money-back findings",
+  description: "Scan transactions for duplicate charges, refunds not received after 14 days, and return windows closing within 7 days.",
+  input: z.object({}),
+  run: () => import("./money-back").then((m) => m.scanMoneyBack()) });
+tool({ name: "update_money_finding", title: "Update money-back finding", write: true,
+  description: "Set a finding to open, dismissed, claimed, or recovered. A recovered amount is recorded once as a refund in Grok savings.",
+  input: z.object({ finding_id: z.string(), status: z.enum(["open", "dismissed", "claimed", "recovered"]).optional(), recovered: z.number().min(0).optional() }),
+  run: ({ finding_id, ...body }) => import("./money-back").then((m) => m.patchFinding(finding_id, body)) });
+tool({ name: "mark_expected_refund", title: "Mark expected refund", write: true,
+  description: "Record a return or refund that should post as a credit. It becomes a finding if no matching credit arrives within 14 days.",
+  input: z.object({ merchant: z.string().min(1).max(200), amount: z.number().positive(), marked_on: s.date.optional(), note: z.string().max(500).nullable().optional(), transaction_id: s.id.nullable().optional() }),
+  run: (body) => import("./money-back").then((m) => m.markExpectedRefund(body)) });
+tool({ name: "list_return_windows", title: "Return windows",
+  description: "Merchant return-window days. The default is 30 when a merchant is not listed.",
+  input: z.object({}),
+  run: () => import("./money-back").then((m) => m.listReturnWindows()) });
+tool({ name: "save_return_window", title: "Save return window", write: true,
+  description: "Set how many days a merchant allows for returns.",
+  input: z.object({ merchant: z.string().min(1).max(80), days: z.number().int().positive() }),
+  run: ({ merchant, days }) => import("./money-back").then((m) => m.saveReturnWindow(merchant, days)) });
+tool({ name: "list_trials", title: "Free trials",
+  description: "Tracked free trials. Active trials ending within 3 days are flagged.",
+  input: z.object({}),
+  run: () => import("./money-back").then((m) => m.listTrials()) });
+tool({ name: "save_trial", title: "Save free trial", write: true,
+  description: "Add or update a trial parsed from email. A later charge from the same merchant marks an active trial converted.",
+  input: z.object({
+    trial_id: z.string().max(80).optional(), service: z.string().min(1).max(200), started_on: s.date.nullable().optional(),
+    ends_on: s.date, price_after: z.number().min(0).nullable().optional(), card: z.string().max(80).nullable().optional(),
+    status: z.enum(["active", "canceled", "converted"]).optional(), note: z.string().max(500).nullable().optional(),
+  }),
+  run: (body) => import("./money-back").then((m) => m.saveTrial(body)) });
+tool({ name: "list_price_watches", title: "Price watch",
+  description: "Watched purchases and flights, with the latest checked price, potential savings, and the action for that type.",
+  input: z.object({}),
+  run: () => import("./money-back").then((m) => m.listPriceWatches()) });
+tool({ name: "save_price_watch", title: "Save price watch", write: true,
+  description: "Watch a recent purchase or a booked flight. This only records the watch.",
+  input: z.object({
+    watch_id: z.string().max(80).optional(), kind: z.enum(["purchase", "flight"]), item: z.string().max(200).nullable().optional(),
+    merchant: z.string().max(200).nullable().optional(), airline: z.string().max(80).nullable().optional(), confirmation: z.string().max(40).nullable().optional(),
+    route: z.string().max(80).nullable().optional(), depart_on: s.date.nullable().optional(), return_on: s.date.nullable().optional(),
+    fare_brand: z.string().max(80).nullable().optional(), price_paid: z.number().positive(), url: z.string().max(500).nullable().optional(),
+    return_by: s.date.nullable().optional(), refundable: z.boolean().nullable().optional(), changeable: z.boolean().nullable().optional(), basic_economy: z.boolean().optional(),
+  }),
+  run: (body) => import("./money-back").then((m) => m.savePriceWatch(body)) });
+tool({ name: "check_price_watch", title: "Check price watch", write: true,
+  description: "Store a newly observed price and append it to the watch history.",
+  input: z.object({ watch_id: z.string(), price: z.number().min(0) }),
+  run: ({ watch_id, price }) => import("./money-back").then((m) => m.checkPrice(watch_id, price)) });
+tool({ name: "list_settlements", title: "Settlements",
+  description: "Class-action settlement candidates and their status.",
+  input: z.object({}),
+  run: () => import("./money-back").then((m) => m.listSettlements()) });
+tool({ name: "save_settlement", title: "Save settlement", write: true,
+  description: "Add or update a settlement. Status is candidate, filed, paid, or dismissed. This does not file a claim.",
+  input: z.object({
+    settlement_id: z.string().max(80).optional(), name: z.string().min(1).max(200), url: z.string().max(500).nullable().optional(),
+    deadline: s.date.nullable().optional(), eligibility: z.string().max(1000).nullable().optional(), proof_needed: z.string().max(500).nullable().optional(),
+    estimated_payout: z.number().min(0).nullable().optional(), status: z.enum(["candidate", "filed", "paid", "dismissed"]).optional(),
+  }),
+  run: (body) => import("./money-back").then((m) => m.saveSettlement(body)) });
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 

@@ -478,6 +478,60 @@ route({ method: "PATCH", path: "/investing-contributions/manual", tag: "Investin
     note: z.string().max(500).nullable().optional(),
   }),
   handler: ({ body }) => import("../investing-contributions").then((m) => m.saveManualContribution(body)) });
+route({ method: "GET", path: "/money-back", tag: "Money back", summary: "Findings, trials, price watches, and settlements",
+  handler: () => import("../money-back").then((m) => m.getMoneyBack()) });
+route({ method: "GET", path: "/money-back/findings", tag: "Money back", summary: "Duplicate charges, missing refunds, and closing return windows",
+  handler: () => import("../money-back").then((m) => m.scanMoneyBack()) });
+route({ method: "PATCH", path: "/money-back/findings/{finding_id}", tag: "Money back", summary: "Dismiss, claim, or mark a finding recovered",
+  body: z.object({ status: z.enum(["open", "dismissed", "claimed", "recovered"]).optional(), recovered: z.number().min(0).optional() }),
+  handler: ({ params, body }) => import("../money-back").then((m) => m.patchFinding(params.finding_id, body)) });
+route({ method: "POST", path: "/money-back/refunds", tag: "Money back", summary: "Mark a return or refund that should come back",
+  body: z.object({ merchant: z.string().min(1).max(200), amount: z.number().positive(), marked_on: s.date.optional(), note: z.string().max(500).nullable().optional(), transaction_id: s.id.nullable().optional() }),
+  handler: ({ body }) => import("../money-back").then((m) => m.markExpectedRefund(body)) });
+route({ method: "GET", path: "/money-back/return-windows", tag: "Money back", summary: "Merchant return windows",
+  handler: () => import("../money-back").then((m) => m.listReturnWindows()) });
+route({ method: "PUT", path: "/money-back/return-windows", tag: "Money back", summary: "Set a merchant return window",
+  body: z.object({ merchant: z.string().min(1).max(80), days: z.number().int().positive() }),
+  handler: ({ body }) => import("../money-back").then((m) => m.saveReturnWindow(body.merchant, body.days)) });
+route({ method: "GET", path: "/trials", tag: "Money back", summary: "Free trials",
+  handler: () => import("../money-back").then((m) => m.listTrials()) });
+route({ method: "POST", path: "/trials", tag: "Money back", summary: "Add a trial parsed from email",
+  body: z.object({
+    trial_id: z.string().max(80).optional(), service: z.string().min(1).max(200), started_on: s.date.nullable().optional(),
+    ends_on: s.date, price_after: z.number().min(0).nullable().optional(), card: z.string().max(80).nullable().optional(),
+    status: z.enum(["active", "canceled", "converted"]).optional(), note: z.string().max(500).nullable().optional(),
+  }),
+  handler: ({ body }) => import("../money-back").then((m) => m.saveTrial(body)) });
+route({ method: "PATCH", path: "/trials/{trial_id}", tag: "Money back", summary: "Update a trial",
+  body: z.object({
+    service: z.string().min(1).max(200), started_on: s.date.nullable().optional(), ends_on: s.date,
+    price_after: z.number().min(0).nullable().optional(), card: z.string().max(80).nullable().optional(),
+    status: z.enum(["active", "canceled", "converted"]).optional(), note: z.string().max(500).nullable().optional(),
+  }),
+  handler: ({ params, body }) => import("../money-back").then((m) => m.saveTrial({ ...body, trial_id: params.trial_id })) });
+route({ method: "GET", path: "/price-watch", tag: "Money back", summary: "Purchases and flights watched for a price drop",
+  handler: () => import("../money-back").then((m) => m.listPriceWatches()) });
+route({ method: "POST", path: "/price-watch", tag: "Money back", summary: "Watch a purchase or a booked flight",
+  body: z.object({
+    watch_id: z.string().max(80).optional(), kind: z.enum(["purchase", "flight"]), item: z.string().max(200).nullable().optional(),
+    merchant: z.string().max(200).nullable().optional(), airline: z.string().max(80).nullable().optional(), confirmation: z.string().max(40).nullable().optional(),
+    route: z.string().max(80).nullable().optional(), depart_on: s.date.nullable().optional(), return_on: s.date.nullable().optional(),
+    fare_brand: z.string().max(80).nullable().optional(), price_paid: z.number().positive(), url: z.string().max(500).nullable().optional(),
+    return_by: s.date.nullable().optional(), refundable: z.boolean().nullable().optional(), changeable: z.boolean().nullable().optional(), basic_economy: z.boolean().optional(),
+  }),
+  handler: ({ body }) => import("../money-back").then((m) => m.savePriceWatch(body)) });
+route({ method: "POST", path: "/price-watch/{watch_id}/check", tag: "Money back", summary: "Record a newly observed price",
+  body: z.object({ price: z.number().min(0) }),
+  handler: ({ params, body }) => import("../money-back").then((m) => m.checkPrice(params.watch_id, body.price)) });
+route({ method: "GET", path: "/settlements", tag: "Money back", summary: "Class-action settlements",
+  handler: () => import("../money-back").then((m) => m.listSettlements()) });
+route({ method: "POST", path: "/settlements", tag: "Money back", summary: "Add or update a settlement candidate",
+  body: z.object({
+    settlement_id: z.string().max(80).optional(), name: z.string().min(1).max(200), url: z.string().max(500).nullable().optional(),
+    deadline: s.date.nullable().optional(), eligibility: z.string().max(1000).nullable().optional(), proof_needed: z.string().max(500).nullable().optional(),
+    estimated_payout: z.number().min(0).nullable().optional(), status: z.enum(["candidate", "filed", "paid", "dismissed"]).optional(),
+  }),
+  handler: ({ body }) => import("../money-back").then((m) => m.saveSettlement(body)) });
 route({ method: "GET", path: "/capital-flows", tag: "Capital", summary: "Where capital went, by platform and month",
   description: "Bank transfers to mapped platforms count as contributions or withdrawals, not spending. Opening balances count when known. Otherwise the return is versus cost basis and history is incomplete.",
   handler: () => import("../capital").then((m) => m.getCapitalFlows()) });

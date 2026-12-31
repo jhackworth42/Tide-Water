@@ -364,7 +364,54 @@ async function loadBenefits() {
   );
 }
 
+const CSR_SOURCE = "https://creditcards.chase.com/rewards-credit-cards/sapphire/reserve";
+
+/** Attach the Sapphire Reserve catalog to the Chase card already in accounts. Does not replace other cards. */
+export async function ensureCsrCatalog() {
+  const cards = await sql<{ account_id: string; last4: string | null; name: string }>(
+    `select a.account_id, a.last4, coalesce(p.nickname, a.account_name, a.institution, a.account_id) as name
+     from accounts a left join account_profiles p on p.account_id = a.account_id
+     where lower(coalesce(a.institution, '') || ' ' || coalesce(a.account_name, '') || ' ' || coalesce(p.nickname, '')) like '%sapphire%'
+        or lower(coalesce(a.account_name, '') || ' ' || coalesce(p.nickname, '')) like '%reserve%'`,
+  );
+  const card = cards.find((row) => /sapphire|reserve/i.test(row.name)) ?? cards[0];
+  if (!card) return;
+  const [existing] = await sql("select account_id from card_benefit_catalog where account_id = $1", [card.account_id]);
+  if (existing) return;
+  await sql(
+    `insert into card_benefit_catalog (account_id, name, mask, product, annual_fee)
+     values ($1, $2, $3, 'Chase Sapphire Reserve', 795)`,
+    [card.account_id, card.name, card.last4],
+  );
+  const benefits: [string, string, number, string, number, string, string[], boolean, string | null][] = [
+    ["travel", "Travel credit", 300, "account_year", 300, "statement", ["travel credit", "sapphire travel"], false, "Resets on the account anniversary. The anniversary date is not stored, so the calendar year is used until it is."],
+    ["edit", "The Edit hotel credit", 500, "annual", 500, "statement", ["the edit", "edit hotel"], false, "Up to $250 per prepaid stay, two stays a year, two-night minimum. Calendar year."],
+    ["edit-2026", "2026 Chase Travel hotel credit", 250, "one_time", 250, "statement", [], true, "Reported by The Points Guy for 2026 only. Not listed on the Chase page checked for this catalog."],
+    ["dining", "Sapphire Reserve Exclusive Tables", 300, "semiannual", 150, "statement", ["exclusive tables", "opentable"], false, null],
+    ["stubhub", "StubHub and viagogo", 300, "semiannual", 150, "statement", ["stubhub", "viagogo"], false, "Activation required. Through Dec 31, 2027."],
+    ["apple", "Apple TV and Apple Music", 324, "annual", 324, "none", ["apple tv", "apple music"], false, "Complimentary subscriptions after activation, through June 22, 2027."],
+    ["lyft", "Lyft", 120, "monthly", 10, "in_app", ["lyft"], false, "Up to $10 in monthly in-app credit through Sep 30, 2027."],
+    ["peloton", "Peloton", 120, "monthly", 10, "statement", ["peloton"], false, "Up to $10 a month through Dec 31, 2027. Activation required."],
+    ["doordash", "DoorDash promos", 420, "monthly", 35, "in_app", ["doordash"], false, "One $15 restaurant promo and two $10 non-restaurant promos each month, through Dec 31, 2029."],
+    ["dashpass", "DashPass", 120, "annual", 120, "none", ["dashpass"], false, "Complimentary membership after activation."],
+    ["global-entry", "Global Entry, TSA PreCheck, or NEXUS", 120, "every_4_years", 120, "statement", ["global entry", "tsa precheck", "tsa pre", "nexus"], false, "One credit every four years."],
+    ["ihg", "IHG One Rewards Platinum Elite", 0, "annual", 0, "none", [], false, "Through Dec 31, 2027."],
+    ["lounge", "Sapphire Lounge and Priority Pass", 0, "annual", 0, "none", [], false, null],
+    ["spend-southwest", "Southwest credit after $75,000 spend", 500, "annual", 500, "statement", ["southwest"], true, "Requires $75,000 calendar-year spend. Confirm before counting it."],
+    ["spend-shops", "Shops at Chase credit after $75,000 spend", 250, "annual", 250, "statement", ["shops at chase"], true, "Requires $75,000 calendar-year spend. Confirm before counting it."],
+  ];
+  for (const [id, name, amount, period, periodAmount, detectable, patterns, uncertain, notes] of benefits) {
+    await sql(
+      `insert into card_benefits (benefit_id, account_id, name, amount, period, period_amount, credit_descriptor_patterns, merchant_patterns, notes, source_url, uncertain, in_app_only, original_period, kind, how_to_use, detectable)
+       values ($1,$2,$3,$4,$5,$6,$7::jsonb,$7::jsonb,$8,$9,$10,$11,$5,$12,$8,$13)
+       on conflict (benefit_id) do nothing`,
+      [`csr-${id}`, card.account_id, name, amount, period, periodAmount, JSON.stringify(patterns), notes, CSR_SOURCE, uncertain, detectable === "in_app", amount > 0 ? "credit" : "perk", detectable],
+    );
+  }
+}
+
 export async function getCardBenefits(year?: number) {
+  await ensureCsrCatalog();
   const today = await getToday();
   const useYear = year ?? Number(today.slice(0, 4));
   const cards = await sql<{ account_id: string; name: string | null; mask: string | null; product: string | null; annual_fee: number; earn_rates: unknown }>(
