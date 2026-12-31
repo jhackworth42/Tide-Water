@@ -488,6 +488,11 @@ route({ method: "PATCH", path: "/money-back/findings/{finding_id}", tag: "Money 
 route({ method: "POST", path: "/money-back/refunds", tag: "Money back", summary: "Mark a return or refund that should come back",
   body: z.object({ merchant: z.string().min(1).max(200), amount: z.number().positive(), marked_on: s.date.optional(), note: z.string().max(500).nullable().optional(), transaction_id: s.id.nullable().optional() }),
   handler: ({ body }) => import("../money-back").then((m) => m.markExpectedRefund(body)) });
+route({ method: "GET", path: "/money-back/duplicate-rules", tag: "Money back", summary: "Merchants marked never a duplicate",
+  handler: () => import("../money-back").then((m) => m.listDuplicateRules()) });
+route({ method: "PATCH", path: "/money-back/duplicate-rules", tag: "Money back", summary: "Mark a merchant as never a duplicate",
+  body: z.object({ merchant: z.string().min(1).max(200), never_duplicate: z.boolean() }),
+  handler: ({ body }) => import("../money-back").then((m) => m.saveDuplicateRule(body)) });
 route({ method: "GET", path: "/money-back/return-windows", tag: "Money back", summary: "Merchant return windows",
   handler: () => import("../money-back").then((m) => m.listReturnWindows()) });
 route({ method: "PUT", path: "/money-back/return-windows", tag: "Money back", summary: "Set a merchant return window",

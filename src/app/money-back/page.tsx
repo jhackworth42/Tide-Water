@@ -76,6 +76,7 @@ export default function MoneyBackPage() {
                 <td className={td}>
                   <span className="flex gap-2">
                     <Button size="sm" onClick={() => void send("PATCH", `/money-back/findings/${row.finding_id}`, { status: "dismissed" }, "Dismissed").then(refresh)}>Dismiss</Button>
+                    {row.kind === "duplicate" && row.merchant && <Button size="sm" onClick={() => void send("PATCH", "/money-back/duplicate-rules", { merchant: row.merchant, never_duplicate: true }, "Never a duplicate").then(refresh)}>Never</Button>}
                     <Button size="sm" onClick={() => void send("PATCH", `/money-back/findings/${row.finding_id}`, { status: "claimed" }, "Claimed").then(refresh)}>Claim</Button>
                     <Button size="sm" onClick={() => void send("PATCH", `/money-back/findings/${row.finding_id}`, { status: "recovered", recovered: row.amount ?? 0 }, "Recovered").then(refresh)}>Recovered</Button>
                   </span>

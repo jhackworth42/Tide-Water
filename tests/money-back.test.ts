@@ -28,6 +28,36 @@ test("money-back routes are listed and detection ignores excluded copies", async
   expect(savings[0].one_time_value_usd).toBe(18.4);
 });
 
+test("duplicate and return-window rules drop transfers, small charges, and restaurants", async () => {
+  await call("POST", "/accounts", { account_id: "card-b", account_name: "Other card", kind: "credit", balance: -10 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-10", merchant: "Coinbase", amount: -200 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-11", merchant: "Coinbase", amount: -200 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-10", merchant: "Cafe", amount: -4 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-11", merchant: "Cafe", amount: -4 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-10", merchant: "Bookshop", amount: -22 });
+  await call("POST", "/transactions", { account_id: "card-b", txn_date: "2026-12-11", merchant: "Bookshop", amount: -22 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-01", merchant: "Refunded Shop", amount: -40 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-02", merchant: "Refunded Shop", amount: -40 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-08", merchant: "Refunded Shop", amount: 40 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-04", merchant: "Quiet Shop", amount: -30 });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: "2026-12-05", merchant: "Quiet Shop", amount: -30 });
+  await call("PATCH", "/money-back/duplicate-rules", { merchant: "Quiet Shop", never_duplicate: true });
+
+  const today = (await call("GET", "/settings")).body.today as string;
+  const soon = new Date(`${today}T00:00:00Z`);
+  soon.setUTCDate(soon.getUTCDate() - 26);
+  const purchase = soon.toISOString().slice(0, 10);
+  await call("POST", "/transactions", { account_id: "chk", txn_date: purchase, merchant: "Amazon", amount: -45, category_id: "shopping" });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: purchase, merchant: "Amazon", amount: -12, category_id: "shopping" });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: purchase, merchant: "Corner Bistro", amount: -45, category_id: "restaurants" });
+  await call("POST", "/transactions", { account_id: "chk", txn_date: purchase, merchant: "Neighborhood Shop", amount: -45, category_id: "shopping" });
+
+  const findings = (await call("GET", "/money-back/findings")).body.items as { kind: string; merchant: string; status: string }[];
+  const open = findings.filter((row) => row.status === "open");
+  expect(open.filter((row) => row.kind === "duplicate").map((row) => row.merchant)).toEqual([]);
+  expect(open.filter((row) => row.kind === "return_window").map((row) => row.merchant).sort()).toEqual(["Amazon", "Neighborhood Shop"]);
+});
+
 test("trials, price checks, and settlements stay empty until posted", async () => {
   expect((await call("GET", "/trials")).body.items).toEqual([]);
   expect((await call("GET", "/price-watch")).body.items).toEqual([]);

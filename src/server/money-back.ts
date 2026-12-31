@@ -10,6 +10,45 @@ function merchantKey(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+type ScanTxn = {
+  transaction_id: string;
+  account_id: string;
+  txn_date: string;
+  merchant: string;
+  merchant_raw: string | null;
+  amount: number;
+  notes: string | null;
+  recurring_id: string | null;
+  category_id: string | null;
+  category_name: string | null;
+  category_kind: string | null;
+  destination_id: string | null;
+  flow_class: string | null;
+};
+
+const TRANSFER_TEXT = /\b(coinbase|robinhood|fidelity|kraken|venmo|zelle|atm|ventra|wire fee|atm fee|card payment|payment thank you|autopay)\b/i;
+const RETURN_BLOCK = /\b(restaurant|food delivery|grocer|subscription|recurring|utilit|transit|ventra|atm|cloud|software|health|medical|pharmacy|doordash|uber eats|grubhub|netflix|spotify)\b/i;
+const RETURN_OK = /\b(shopping|clothing|electronics)\b/i;
+
+function haystack(row: ScanTxn) {
+  return `${row.merchant} ${row.merchant_raw ?? ""} ${row.category_id ?? ""} ${row.category_name ?? ""}`;
+}
+
+function skipDuplicate(row: ScanTxn, ignored: Set<string>) {
+  if (Math.abs(row.amount) < 5) return true;
+  if (row.category_kind === "transfer" || ["transfer", "card-payment", "investing"].includes(row.category_id ?? "")) return true;
+  if (row.destination_id || row.flow_class === "card_payment" || row.flow_class === "internal") return true;
+  if (TRANSFER_TEXT.test(haystack(row))) return true;
+  return ignored.has(merchantKey(row.merchant));
+}
+
+function skipReturn(row: ScanTxn) {
+  if (Math.abs(row.amount) < 20) return true;
+  if (row.recurring_id) return true;
+  if (["restaurants", "coffee", "groceries", "subscriptions", "utilities", "rideshare", "medical", "internet-phone"].includes(row.category_id ?? "")) return true;
+  return RETURN_BLOCK.test(haystack(row));
+}
+
 async function upsertFinding(row: { finding_id: string; kind: string; merchant: string; amount: number; detail: string; transaction_ids: string[]; due_on?: string | null }) {
   await sql(
     `insert into money_findings (finding_id, kind, merchant, amount, detail, transaction_ids, due_on)
@@ -23,23 +62,43 @@ async function upsertFinding(row: { finding_id: string; kind: string; merchant: 
 
 export async function scanMoneyBack() {
   const today = await getToday();
-  const txns = await sql<{ transaction_id: string; txn_date: string; merchant: string; amount: number; notes: string | null; excluded: boolean }>(
-    `select transaction_id, txn_date::text as txn_date, merchant, amount, notes, excluded from transactions where not excluded order by txn_date, transaction_id`,
+  const txns = await sql<ScanTxn>(
+    `select t.transaction_id, t.account_id, t.txn_date::text as txn_date, t.merchant, t.merchant_raw, t.amount, t.notes, t.recurring_id,
+            t.category_id, c.name as category_name, c.kind as category_kind,
+            capital_destination(t.merchant, t.merchant_raw, t.transaction_id) as destination_id,
+            flow_class(t.merchant, t.merchant_raw) as flow_class
+     from transactions t left join categories c on c.category_id = t.category_id
+     where not t.excluded order by t.txn_date, t.transaction_id`,
   );
   const charges = txns.filter((row) => row.amount < 0);
   const credits = txns.filter((row) => row.amount > 0);
+  const ignored = new Set((await sql<{ merchant: string }>("select merchant from duplicate_merchant_rules where never_duplicate")).map((row) => row.merchant));
+  const kept = new Set<string>();
 
   for (let i = 0; i < charges.length; i++) {
+    if (skipDuplicate(charges[i], ignored)) continue;
     for (let j = i + 1; j < charges.length; j++) {
-      if (diffDays(charges[i].txn_date, charges[j].txn_date) > 3) break;
+      if (diffDays(charges[i].txn_date, charges[j].txn_date) > 2) break;
+      if (skipDuplicate(charges[j], ignored)) continue;
+      if (charges[i].account_id !== charges[j].account_id) continue;
       if (merchantKey(charges[i].merchant) !== merchantKey(charges[j].merchant)) continue;
       if (Math.abs(charges[i].amount - charges[j].amount) > 0.001) continue;
+      const amount = Math.abs(charges[i].amount);
+      const refunded = credits.some((credit) =>
+        credit.account_id === charges[i].account_id
+        && Math.abs(credit.amount - amount) < 0.02
+        && diffDays(charges[i].txn_date, credit.txn_date) >= 0
+        && diffDays(charges[i].txn_date, credit.txn_date) <= 30,
+      );
+      if (refunded) continue;
       const ids = [charges[i].transaction_id, charges[j].transaction_id].sort();
+      const findingId = `dup-${stableHash(...ids)}`;
+      kept.add(findingId);
       await upsertFinding({
-        finding_id: `dup-${stableHash(...ids)}`,
+        finding_id: findingId,
         kind: "duplicate",
         merchant: charges[i].merchant,
-        amount: round2(Math.abs(charges[i].amount)),
+        amount: round2(amount),
         detail: `${charges[i].txn_date} and ${charges[j].txn_date}`,
         transaction_ids: ids,
       });
@@ -48,13 +107,19 @@ export async function scanMoneyBack() {
 
   const windows = await sql<{ merchant: string; days: number }>("select merchant, days from return_windows");
   for (const charge of charges) {
+    if (skipReturn(charge)) continue;
     const key = merchantKey(charge.merchant);
-    const window = windows.find((row) => key.includes(row.merchant)) ?? { merchant: "default", days: 30 };
+    const listed = windows.find((row) => key.includes(row.merchant));
+    const categoryOk = RETURN_OK.test(`${charge.category_id ?? ""} ${charge.category_name ?? ""}`);
+    if (!listed && !categoryOk) continue;
+    const window = listed ?? { merchant: "default", days: 30 };
     const due = addDays(charge.txn_date, window.days);
     const left = diffDays(today, due);
     if (left < 0 || left > 7) continue;
+    const findingId = `ret-${charge.transaction_id}`;
+    kept.add(findingId);
     await upsertFinding({
-      finding_id: `ret-${charge.transaction_id}`,
+      finding_id: findingId,
       kind: "return_window",
       merchant: charge.merchant,
       amount: round2(Math.abs(charge.amount)),
@@ -63,6 +128,10 @@ export async function scanMoneyBack() {
       due_on: due,
     });
   }
+  await sql(
+    `delete from money_findings where status = 'open' and kind in ('duplicate', 'return_window') and not (finding_id = any($1::text[]))`,
+    [[...kept]],
+  );
 
   const marked = await sql<{ refund_id: string; merchant: string; amount: number; marked_on: string; note: string | null }>(
     "select refund_id, merchant, amount, marked_on::text as marked_on, note from expected_refunds",
@@ -139,6 +208,30 @@ export async function markExpectedRefund(input: { merchant: string; amount: numb
     "insert into expected_refunds (refund_id, merchant, amount, marked_on, note, transaction_id) values ($1, $2, $3, $4, $5, $6)",
     [id, input.merchant, input.amount, input.marked_on ?? (await getToday()), input.note ?? null, input.transaction_id ?? null],
   );
+  return scanMoneyBack();
+}
+
+export async function listDuplicateRules() {
+  return { items: await sql<{ merchant: string; never_duplicate: boolean }>("select merchant, never_duplicate from duplicate_merchant_rules order by merchant") };
+}
+
+export async function saveDuplicateRule(input: { merchant: string; never_duplicate: boolean }) {
+  const merchant = merchantKey(input.merchant);
+  if (!merchant) throw badRequest("merchant is required");
+  if (input.never_duplicate) {
+    await sql(
+      `insert into duplicate_merchant_rules (merchant, never_duplicate, updated_at) values ($1, true, now())
+       on conflict (merchant) do update set never_duplicate = true, updated_at = now()`,
+      [merchant],
+    );
+    await sql(
+      `update money_findings set status = 'dismissed', updated_at = now()
+       where kind = 'duplicate' and status = 'open' and lower(regexp_replace(coalesce(merchant, ''), '[^a-zA-Z0-9]+', ' ', 'g')) = $1`,
+      [merchant],
+    );
+  } else {
+    await sql("delete from duplicate_merchant_rules where merchant = $1", [merchant]);
+  }
   return scanMoneyBack();
 }
 

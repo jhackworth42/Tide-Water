@@ -349,6 +349,10 @@ tool({ name: "mark_expected_refund", title: "Mark expected refund", write: true,
   description: "Record a return or refund that should post as a credit. It becomes a finding if no matching credit arrives within 14 days.",
   input: z.object({ merchant: z.string().min(1).max(200), amount: z.number().positive(), marked_on: s.date.optional(), note: z.string().max(500).nullable().optional(), transaction_id: s.id.nullable().optional() }),
   run: (body) => import("./money-back").then((m) => m.markExpectedRefund(body)) });
+tool({ name: "save_duplicate_rule", title: "Never a duplicate", write: true,
+  description: "Mark a merchant as never a duplicate, or clear that rule. Open duplicate findings for the merchant are dismissed.",
+  input: z.object({ merchant: z.string().min(1).max(200), never_duplicate: z.boolean() }),
+  run: (body) => import("./money-back").then((m) => m.saveDuplicateRule(body)) });
 tool({ name: "list_return_windows", title: "Return windows",
   description: "Merchant return-window days. The default is 30 when a merchant is not listed.",
   input: z.object({}),
